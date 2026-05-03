@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "866742330855",
+    "project_id": "agrithai-4a10a",
+    "storage_bucket": "agrithai-4a10a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:866742330855:android:3acd10d80890a43615c942",
+        "android_client_info": {
+          "package_name": "com.agri.thai.agrithai"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD4qB1I1Jg0JbcAev-6a-Zdm8pT3HyrtKc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
