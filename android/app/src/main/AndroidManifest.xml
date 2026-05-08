@@ -24,6 +24,26 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Opens listing when user taps agrithai://open-listing?id=… (e.g. from Share). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="agrithai"
+                    android:host="open-listing"/>
+            </intent-filter>
+            <!-- HTTPS listing links after Firebase Hosting deploy (see public/listing.html). -->
+            <!-- Add android:autoVerify="true" once public/.well-known/assetlinks.json has your real SHA-256. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="https"
+                    android:host="agrithai-4a10a.web.app"
+                    android:pathPrefix="/l"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

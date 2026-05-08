@@ -1,9 +1,11 @@
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_locale.dart';
+import 'app_navigator.dart';
 import 'constants/app_colors.dart';
 import 'services/thai_amphoe_repository.dart';
 import 'widgets/agrithai_brand.dart';
@@ -13,13 +15,27 @@ import 'screens/create_listing_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/listing_detail_screen.dart';
 import 'screens/login_screen.dart';
-import 'screens/my_listings_screen.dart';
+import 'screens/my_market_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/splash_screen.dart';
+import 'services/deep_link_parser.dart';
+import 'services/pending_deep_link.dart';
+import 'services/app_deep_link_coordinator.dart';
+
+Future<void> _captureListingDeepLinkAtLaunch() async {
+  try {
+    final Uri? initial = await AppLinks().getInitialLink();
+    final String? id = DeepLinkParser.listingIdFromUri(initial);
+    if (id != null && id.isNotEmpty) {
+      PendingDeepLink.setListingId(id);
+    }
+  } catch (_) {}
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ThaiAmphoeRepository.ensureLoaded();
+  await _captureListingDeepLinkAtLaunch();
   String? firebaseSetupError;
   try {
     await Firebase.initializeApp(
@@ -50,11 +66,18 @@ class _AgriThaiAppState extends State<AgriThaiApp> {
   static const String _localePrefKey = 'preferred_language_code';
   Locale _locale = const Locale('th');
   bool _isLocaleReady = false;
+  bool _deepLinkStreamStarted = false;
 
   @override
   void initState() {
     super.initState();
     _loadLocalePreference();
+  }
+
+  @override
+  void dispose() {
+    AppDeepLinkCoordinator.instance.dispose();
+    super.dispose();
   }
 
   Future<void> _loadLocalePreference() async {
@@ -68,7 +91,7 @@ class _AgriThaiAppState extends State<AgriThaiApp> {
           WidgetsBinding.instance.platformDispatcher.locale.languageCode;
       resolvedCode = (deviceCode == 'th' || deviceCode == 'en')
           ? deviceCode
-          : 'th';
+          : 'en';
     }
     if (!mounted) return;
     setState(() {
@@ -104,12 +127,20 @@ class _AgriThaiAppState extends State<AgriThaiApp> {
       locale: _locale,
       setLocale: _setLocale,
       child: MaterialApp(
+        navigatorKey: appNavigatorKey,
         title: 'AgriThai',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           primaryColor: AppColors.primaryGreen,
           colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primaryGreen),
           useMaterial3: true,
+          bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+            backgroundColor: AppColors.white,
+            selectedItemColor: AppColors.primaryGreen,
+            unselectedItemColor: AppColors.black54,
+            type: BottomNavigationBarType.fixed,
+            showUnselectedLabels: true,
+          ),
         ),
         supportedLocales: const [Locale('th'), Locale('en')],
         locale: _locale,
@@ -138,7 +169,17 @@ class _AgriThaiAppState extends State<AgriThaiApp> {
           '/login': (_) => const LoginScreen(),
           '/home': (_) => const HomeScreen(),
           '/create-listing': (_) => const CreateListingScreen(),
+          '/my-market': (_) => const MyMarketScreen(),
           '/profile': (_) => const ProfileScreen(),
+        },
+        builder: (BuildContext context, Widget? child) {
+          if (!_deepLinkStreamStarted) {
+            _deepLinkStreamStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              AppDeepLinkCoordinator.instance.start();
+            });
+          }
+          return child ?? const SizedBox.shrink();
         },
         onGenerateRoute: (settings) {
           if (settings.name == '/listing-detail') {
@@ -164,25 +205,8 @@ class _AgriThaiAppState extends State<AgriThaiApp> {
             );
           }
           if (settings.name == '/my-listings') {
-            final Object? args = settings.arguments;
-            final String? sellerId = switch (args) {
-              String id => id,
-              Map<String, dynamic> map => map['sellerId'] as String?,
-              _ => null,
-            };
-            if (sellerId == null || sellerId.isEmpty) {
-              return MaterialPageRoute<void>(
-                builder: (ctx) => _RouteErrorScreen(
-                  message: AppText.t(
-                    ctx,
-                    'ไม่พบข้อมูลผู้ขาย',
-                    'Missing seller information.',
-                  ),
-                ),
-              );
-            }
             return MaterialPageRoute<void>(
-              builder: (_) => MyListingsScreen(sellerId: sellerId),
+              builder: (_) => const MyMarketScreen(),
             );
           }
           return null;

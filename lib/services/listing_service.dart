@@ -15,6 +15,10 @@ class ListingService {
   static const int _maxWriteRetries = 3;
   static const Duration _marketSoldVisibility = Duration(days: 14);
 
+  /// Fetch extra docs so client-side [_isVisibleInMarketplace] can still fill
+  /// [visibleCap] slots after filtering stale sold listings.
+  static const int _heroFirestoreFetchCap = 36;
+
   ListingService({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
@@ -68,10 +72,9 @@ class ListingService {
     List<String>? regions,
   }) {
     try {
-      Query<Map<String, dynamic>> query = _listings.where('status', whereIn: <String>[
-        'active',
-        'sold',
-      ]);
+      // NOTE: Avoid composite index requirements by not combining `whereIn(status)`
+      // with `orderBy(createdAt)`. We fetch newest docs and filter client-side.
+      Query<Map<String, dynamic>> query = _listings;
 
       final Set<String> allowedCats = listingMainCategories.toSet();
       final List<String> catFilter = <String>[];
@@ -90,27 +93,60 @@ class ListingService {
         }
       }
 
-      if (catFilter.isNotEmpty) {
-        query = query.where(
-          'category',
-          whereIn: catFilter.length > 10 ? catFilter.sublist(0, 10) : catFilter,
-        );
-      }
-      if (regFilter.isNotEmpty) {
-        query = query.where(
-          'region',
-          whereIn: regFilter.length > 10 ? regFilter.sublist(0, 10) : regFilter,
-        );
-      }
+      // Category/region query filters can also require composite indexes when
+      // combined with orderBy. To keep onboarding smooth, filter client-side.
 
-      return query.orderBy('createdAt', descending: true).snapshots().map((
+      return query
+          .orderBy('createdAt', descending: true)
+          .limit(_heroFirestoreFetchCap)
+          .snapshots()
+          .map((
         snapshot,
       ) {
-        return snapshot.docs
-            .map(ListingModel.fromDocument)
-            .where(_isVisibleInMarketplace)
-            .toList();
+        final Iterable<ListingModel> mapped = snapshot.docs.map(
+          ListingModel.fromDocument,
+        );
+        final Iterable<ListingModel> statusOk = mapped.where(
+          (ListingModel l) => l.status == 'active' || l.status == 'sold',
+        );
+        final Iterable<ListingModel> catsOk = catFilter.isEmpty
+            ? statusOk
+            : statusOk.where((ListingModel l) => catFilter.contains(l.category));
+        final Iterable<ListingModel> regsOk = regFilter.isEmpty
+            ? catsOk
+            : catsOk.where((ListingModel l) => regFilter.contains(l.region));
+        return regsOk.where(_isVisibleInMarketplace).toList();
       });
+    } catch (_) {
+      return Stream<List<ListingModel>>.value(const <ListingModel>[]);
+    }
+  }
+
+  /// Newest marketplace-visible listings worldwide (no category / region query
+  /// filters). Uses a capped Firestore read then applies the same visibility
+  /// rules as [getListings] and returns at most [visibleCap] items.
+  Stream<List<ListingModel>> streamLatestGlobalHeroListings({
+    int visibleCap = 12,
+  }) {
+    try {
+      // Avoid composite index requirement (whereIn(status) + orderBy(createdAt)).
+      // Fetch newest docs and filter status client-side, like [getListings].
+      return _listings
+          .orderBy('createdAt', descending: true)
+          .limit(_heroFirestoreFetchCap)
+          .snapshots()
+          .map((QuerySnapshot<Map<String, dynamic>> snapshot) {
+            final Iterable<ListingModel> mapped = snapshot.docs.map(
+              ListingModel.fromDocument,
+            );
+            final Iterable<ListingModel> statusOk = mapped.where(
+              (ListingModel l) => l.status == 'active' || l.status == 'sold',
+            );
+            return statusOk
+                .where(_isVisibleInMarketplace)
+                .take(visibleCap)
+                .toList();
+          });
     } catch (_) {
       return Stream<List<ListingModel>>.value(const <ListingModel>[]);
     }
@@ -120,10 +156,16 @@ class ListingService {
     try {
       return _listings
           .where('sellerId', isEqualTo: sellerId)
-          .orderBy('createdAt', descending: true)
           .snapshots()
           .map((snapshot) {
-            return snapshot.docs.map(ListingModel.fromDocument).toList();
+            final List<ListingModel> out =
+                snapshot.docs.map(ListingModel.fromDocument).toList();
+            out.sort((a, b) {
+              final DateTime ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+              final DateTime tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+              return tb.compareTo(ta);
+            });
+            return out;
           });
     } catch (_) {
       return Stream<List<ListingModel>>.value(const <ListingModel>[]);

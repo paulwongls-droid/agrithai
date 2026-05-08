@@ -27,6 +27,9 @@ class CreateListingScreen extends StatefulWidget {
 }
 
 class _CreateListingScreenState extends State<CreateListingScreen> {
+  static const String _pricingModeFixed = 'fixed';
+  static const String _pricingModeNegotiable = 'negotiable';
+
   final ListingService _listingService = ListingService();
   final StorageService _storageService = StorageService();
   final AuthService _authService = AuthService();
@@ -36,6 +39,8 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
   final TextEditingController _quantityController = TextEditingController();
+  final TextEditingController _customQuantityUnitController =
+      TextEditingController();
   final TextEditingController _sellerLineController = TextEditingController();
 
   UserModel? _user;
@@ -47,6 +52,8 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
   String? _selectedProvince;
   String? _selectedAmphoe;
   String? _selectedRegion;
+  /// When true, saved [ListingModel.priceUnit] is [negotiablePriceUnitThai] (offers enabled).
+  bool _listingNegotiable = false;
 
   final List<File> _pickedImages = <File>[];
   final List<String> _existingImageUrls = <String>[];
@@ -62,14 +69,24 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _resolveUser());
   }
 
+  /// Prefills LINE from profile on **create** only; edit keeps listing snapshot.
+  void _prefillSellerLineFromProfile(UserModel user) {
+    if (_editingListing != null) return;
+    if (_sellerLineController.text.trim().isNotEmpty) return;
+    final String line = user.lineId.trim();
+    if (line.isEmpty) return;
+    _sellerLineController.text = line;
+  }
+
   Future<void> _resolveUser() async {
     final Object? args = ModalRoute.of(context)?.settings.arguments;
     if (args is UserModel) {
+      _prefillSellerLineFromProfile(args);
       if (mounted) setState(() => _user = args);
       return;
     }
     if (args is Map<String, dynamic>) {
-      final UserModel? user = args['user'] is UserModel
+      UserModel? user = args['user'] is UserModel
           ? args['user'] as UserModel
           : null;
       final ListingModel? listing = args['listing'] is ListingModel
@@ -79,7 +96,10 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         _editingListing = listing;
         _titleController.text = listing.title;
         _descriptionController.text = listing.description;
-        _priceController.text = listing.price.toString();
+        _listingNegotiable = isNegotiablePriceUnit(listing.priceUnit);
+        _priceController.text = listing.price <= 0
+            ? ''
+            : _formatPriceForEditField(listing.price);
         _quantityController.text = listing.quantity.toString();
         _sellerLineController.text = listing.sellerLine;
         _selectedCategory = listing.category.isEmpty ? null : listing.category;
@@ -88,26 +108,39 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
             : listing.subCategory;
         _selectedPriceUnit = coercePriceUnitForCategory(
           _selectedCategory,
-          listing.priceUnit.isEmpty ? null : listing.priceUnit,
+          _listingNegotiable ? null : listing.priceUnit,
         );
-        _selectedQuantityUnit = listing.quantityUnit.isEmpty
-            ? listingQuantityUnits.first
-            : listing.quantityUnit;
+        final String qu = listing.quantityUnit.trim();
+        if (qu.isEmpty) {
+          _selectedQuantityUnit = listingQuantityUnits.first;
+          _customQuantityUnitController.clear();
+        } else if (listingQuantityUnits.contains(qu)) {
+          _selectedQuantityUnit = qu;
+          _customQuantityUnitController.clear();
+        } else {
+          _selectedQuantityUnit = listingQuantityUnitCustomChoice;
+          _customQuantityUnitController.text = listing.quantityUnit;
+        }
         _selectedProvince = listing.province.isEmpty ? null : listing.province;
         _selectedAmphoe = listing.amphoe.isEmpty ? null : listing.amphoe;
         _selectedRegion = regionForProvince(_selectedProvince);
         _existingImageUrls
           ..clear()
           ..addAll(listing.images);
+      } else if (user != null) {
+        _prefillSellerLineFromProfile(user);
       }
-      if (mounted) {
-        setState(() {
-          _user = user;
-        });
+      // Listing detail's "Edit listing" passes only `listing`; load profile here
+      // so `_user` is set and the screen does not stay on the loading indicator.
+      user ??= await _authService.getCurrentUser();
+      if (listing == null && user != null) {
+        _prefillSellerLineFromProfile(user);
       }
+      if (mounted) setState(() => _user = user);
       return;
     }
     final UserModel? u = await _authService.getCurrentUser();
+    if (u != null) _prefillSellerLineFromProfile(u);
     if (mounted) setState(() => _user = u);
   }
 
@@ -117,6 +150,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
     _descriptionController.dispose();
     _priceController.dispose();
     _quantityController.dispose();
+    _customQuantityUnitController.dispose();
     _sellerLineController.dispose();
     super.dispose();
   }
@@ -189,6 +223,16 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
     });
   }
 
+  /// Quantity unit stored on the listing (never the dropdown sentinel).
+  String _persistedQuantityUnitForProbe() {
+    final String? sel = _selectedQuantityUnit;
+    if (sel == null) return '';
+    if (isListingQuantityUnitCustomChoice(sel)) {
+      return _customQuantityUnitController.text.trim();
+    }
+    return sel;
+  }
+
   Future<void> _submit() async {
     final UserModel? user = _user;
     if (user == null) {
@@ -219,20 +263,35 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
 
     if (_titleController.text.trim().isEmpty) {
       _showSnack(
-        AppText.t(context, 'กรุณากรอกชื่อสินค้า', 'Please enter product name.'),
+        AppText.t(
+          context,
+          'กรุณากรอกชื่อประกาศตลาด',
+          'Please enter a market listing title.',
+        ),
       );
       return;
     }
 
-    final double price = double.tryParse(_priceController.text.trim()) ?? 0.0;
+    final double price =
+        double.tryParse(_priceController.text.trim()) ?? 0.0;
     final double quantity =
         double.tryParse(_quantityController.text.trim()) ?? 0.0;
-    if (price <= 0 || quantity <= 0) {
+    if (quantity <= 0) {
       _showSnack(
         AppText.t(
           context,
-          'กรุณากรอกราคาและจำนวนให้ถูกต้อง',
-          'Please enter valid price and quantity.',
+          'กรุณากรอกจำนวนทั้งหมดที่มีให้ถูกต้อง',
+          'Please enter a valid total quantity available.',
+        ),
+      );
+      return;
+    }
+    if (price <= 0) {
+      _showSnack(
+        AppText.t(
+          context,
+          'กรุณากรอกรายการราคาให้ถูกต้อง',
+          'Please enter a valid list price.',
         ),
       );
       return;
@@ -253,17 +312,47 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       return;
     }
 
-    final String? priceUnit = _selectedPriceUnit;
+    final String resolvedPriceUnit =
+        _listingNegotiable ? negotiablePriceUnitThai : (_selectedPriceUnit ?? '');
     final String? quantityUnit = _selectedQuantityUnit;
-    if (priceUnit == null || quantityUnit == null) {
+    if (!_listingNegotiable &&
+        (resolvedPriceUnit.isEmpty ||
+            isNegotiablePriceUnit(resolvedPriceUnit))) {
       _showSnack(
         AppText.t(
           context,
-          'กรุณาเลือกหน่วยราคาและหน่วยจำนวน',
-          'Please select price and quantity units.',
+          'กรุณาเลือกหน่วยราคา',
+          'Please select a price unit.',
         ),
       );
       return;
+    }
+    if (quantityUnit == null) {
+      _showSnack(
+        AppText.t(
+          context,
+          'กรุณาเลือกหน่วยของจำนวนที่มี',
+          'Please select quantity available (unit).',
+        ),
+      );
+      return;
+    }
+
+    late final String resolvedQuantityUnit;
+    if (isListingQuantityUnitCustomChoice(quantityUnit)) {
+      resolvedQuantityUnit = _customQuantityUnitController.text.trim();
+      if (resolvedQuantityUnit.isEmpty) {
+        _showSnack(
+          AppText.t(
+            context,
+            'กรุณาระบุหน่วยของจำนวน (เช่น ตร.ม. วิ่ง)',
+            'Please enter a quantity unit (e.g. sq.m run, linear m).',
+          ),
+        );
+        return;
+      }
+    } else {
+      resolvedQuantityUnit = quantityUnit;
     }
 
     final String listingId =
@@ -332,9 +421,9 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
         price: price,
-        priceUnit: priceUnit,
+        priceUnit: resolvedPriceUnit,
         quantity: quantity,
-        quantityUnit: quantityUnit,
+        quantityUnit: resolvedQuantityUnit,
         images: imageUrls,
         province: _selectedProvince!,
         amphoe: _selectedAmphoe ?? '',
@@ -423,9 +512,11 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
         price: double.tryParse(_priceController.text.trim()) ?? 0.0,
-        priceUnit: _selectedPriceUnit ?? '',
+        priceUnit: _listingNegotiable
+            ? negotiablePriceUnitThai
+            : (_selectedPriceUnit ?? ''),
         quantity: double.tryParse(_quantityController.text.trim()) ?? 0.0,
-        quantityUnit: _selectedQuantityUnit ?? '',
+        quantityUnit: _persistedQuantityUnitForProbe(),
         images: const <String>[],
         province: _selectedProvince ?? '',
         amphoe: _selectedAmphoe ?? '',
@@ -509,6 +600,13 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _formatPriceForEditField(double price) {
+    if (price == price.roundToDouble()) {
+      return price.toInt().toString();
+    }
+    return price.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
     final UserModel? user = _user;
@@ -562,204 +660,6 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          AppDropdownField<String>(
-                            value: _selectedCategory,
-                            labelText: AppText.t(
-                              context,
-                              'หมวดหมู่ *',
-                              'Category *',
-                            ),
-                            items: listingMainCategories
-                                .map(
-                                  (String c) => DropdownMenuItem<String>(
-                                    value: c,
-                                    child: Text(categoryLabel(context, c)),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (String? value) {
-                              setState(() {
-                                _selectedCategory = value;
-                                _selectedSubCategory = null;
-                                _selectedPriceUnit = coercePriceUnitForCategory(
-                                  value,
-                                  _selectedPriceUnit,
-                                );
-                              });
-                            },
-                          ),
-                          if (_selectedCategory != null &&
-                              subOptions.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 12),
-                            AppDropdownField<String>(
-                              value: _selectedSubCategory,
-                              labelText: AppText.t(
-                                context,
-                                'หมวดย่อย *',
-                                'Subcategory *',
-                              ),
-                              items: subOptions
-                                  .map(
-                                    (String s) => DropdownMenuItem<String>(
-                                      value: s,
-                                      child: Text(subCategoryLabel(context, s)),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (String? value) {
-                                setState(() {
-                                  _selectedSubCategory = value;
-                                });
-                              },
-                            ),
-                          ],
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _titleController,
-                            labelText: AppText.t(
-                              context,
-                              'ชื่อสินค้า *',
-                              'Product name *',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _descriptionController,
-                            labelText: AppText.t(
-                              context,
-                              'รายละเอียด',
-                              'Description',
-                            ),
-                            maxLines: 5,
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _priceController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            labelText: AppText.t(
-                              context,
-                              'ราคา (บาท) *',
-                              'Price (THB) *',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          AppDropdownField<String>(
-                            value: _selectedPriceUnit,
-                            labelText: AppText.t(
-                              context,
-                              'หน่วยราคา (บาท) *',
-                              'Price unit (THB) *',
-                            ),
-                            items: priceUnitsForCategory(_selectedCategory)
-                                .map(
-                                  (String u) => DropdownMenuItem<String>(
-                                    value: u,
-                                    child: Text(priceUnitLabel(context, u)),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (String? value) {
-                              setState(() => _selectedPriceUnit = value);
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _quantityController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            labelText: AppText.t(
-                              context,
-                              'จำนวน *',
-                              'Quantity *',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          AppDropdownField<String>(
-                            value: _selectedQuantityUnit,
-                            labelText: AppText.t(
-                              context,
-                              'หน่วยจำนวน *',
-                              'Quantity unit *',
-                            ),
-                            items: listingQuantityUnits
-                                .map(
-                                  (String u) => DropdownMenuItem<String>(
-                                    value: u,
-                                    child: Text(quantityUnitLabel(context, u)),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (String? value) {
-                              setState(() => _selectedQuantityUnit = value);
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          RegionProvinceDistrictSelector(
-                            showRegionSelector: false,
-                            selectedRegion: _selectedRegion,
-                            selectedProvince: _selectedProvince,
-                            selectedAmphoe: _selectedAmphoe,
-                            requiredMark: '*',
-                            regionLabelText: AppText.t(
-                              context,
-                              'ภูมิภาค',
-                              'Region',
-                            ),
-                            provinceLabelText: AppText.t(
-                              context,
-                              'จังหวัด',
-                              'Province',
-                            ),
-                            districtLabelText: amphoeOptions.isEmpty
-                                ? AppText.t(
-                                    context,
-                                    'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
-                                    'District (not available for this province)',
-                                  )
-                                : AppText.t(context, 'อำเภอ', 'District'),
-                            allRegionsLabelText: AppText.t(
-                              context,
-                              'ทุกภูมิภาค',
-                              'All regions',
-                            ),
-                            allProvincesLabelText: AppText.t(
-                              context,
-                              'ทุกจังหวัด',
-                              'All provinces',
-                            ),
-                            onRegionChanged: (String? value) {
-                              setState(() {
-                                _selectedRegion = value;
-                                _selectedProvince = null;
-                                _selectedAmphoe = null;
-                              });
-                            },
-                            onProvinceChanged: (String? value) {
-                              setState(() {
-                                _selectedProvince = value;
-                                _selectedAmphoe = null;
-                                _selectedRegion = regionForProvince(value);
-                              });
-                            },
-                            onAmphoeChanged: (String? value) {
-                              setState(() {
-                                _selectedAmphoe = value;
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _sellerLineController,
-                            labelText: AppText.t(
-                              context,
-                              'LINE ID (ถ้ามี)',
-                              'LINE ID (optional)',
-                            ),
-                          ),
-                          const SizedBox(height: 16),
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
@@ -784,7 +684,8 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
                               Icons.add_photo_alternate_outlined,
                             ),
                             label: Text(
-                              _pickedImages.isEmpty
+                              _pickedImages.isEmpty &&
+                                      _existingImageUrls.isEmpty
                                   ? AppText.t(
                                       context,
                                       'เลือกรูปจากแกลเลอรี',
@@ -899,6 +800,318 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
                               ),
                             ),
                           ],
+                          const SizedBox(height: 18),
+                          AppDropdownField<String>(
+                            value: _selectedCategory,
+                            labelText: AppText.t(
+                              context,
+                              'หมวดหมู่ *',
+                              'Category *',
+                            ),
+                            items: listingMainCategories
+                                .map(
+                                  (String c) => DropdownMenuItem<String>(
+                                    value: c,
+                                    child: Text(categoryLabel(context, c)),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (String? value) {
+                              setState(() {
+                                _selectedCategory = value;
+                                _selectedSubCategory = null;
+                                _selectedPriceUnit = coercePriceUnitForCategory(
+                                  value,
+                                  null,
+                                );
+                              });
+                            },
+                          ),
+                          if (_selectedCategory != null &&
+                              subOptions.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 12),
+                            AppDropdownField<String>(
+                              value: _selectedSubCategory,
+                              labelText: AppText.t(
+                                context,
+                                'หมวดย่อย *',
+                                'Subcategory *',
+                              ),
+                              items: subOptions
+                                  .map(
+                                    (String s) => DropdownMenuItem<String>(
+                                      value: s,
+                                      child: Text(subCategoryLabel(context, s)),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (String? value) {
+                                setState(() {
+                                  _selectedSubCategory = value;
+                                });
+                              },
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          AppTextField(
+                            controller: _titleController,
+                            labelText: AppText.t(
+                              context,
+                              'ชื่อประกาศตลาด *',
+                              'Market listing title *',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          AppTextField(
+                            controller: _descriptionController,
+                            labelText: AppText.t(
+                              context,
+                              'รายละเอียดสินค้าที่ขาย',
+                              'Description on item to sell',
+                            ),
+                            maxLines: 5,
+                          ),
+                          const SizedBox(height: 12),
+                          AppDropdownField<String>(
+                            value: _listingNegotiable
+                                ? _pricingModeNegotiable
+                                : _pricingModeFixed,
+                            labelText: AppText.t(
+                              context,
+                              'ราคาคงที่ / ต่อรองได้ *',
+                              'Fixed / negotiable price *',
+                            ),
+                            selectedItemBuilder: (BuildContext ctx) {
+                              return <Widget>[
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Text(
+                                    AppText.t(
+                                      ctx,
+                                      'ราคาคงที่',
+                                      'Fixed Price',
+                                    ),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Text(
+                                    AppText.t(
+                                      ctx,
+                                      'ราคาต่อรองได้',
+                                      'Negotiable Price',
+                                    ),
+                                  ),
+                                ),
+                              ];
+                            },
+                            items: <DropdownMenuItem<String>>[
+                              DropdownMenuItem<String>(
+                                value: _pricingModeFixed,
+                                child: Text(
+                                  AppText.t(
+                                    context,
+                                    'ราคาคงที่',
+                                    'Fixed Price',
+                                  ),
+                                ),
+                              ),
+                              DropdownMenuItem<String>(
+                                value: _pricingModeNegotiable,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 6),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        AppText.t(
+                                          context,
+                                          'ราคาต่อรองได้',
+                                          'Negotiable Price',
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        AppText.t(
+                                          context,
+                                          '(จำกัดส่วนลดได้ไม่เกิน 20% จากราคาที่ระบุ)',
+                                          '(Limited to 20% discount on listed price.)',
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          height: 1.25,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (String? value) {
+                              if (value == null) return;
+                              setState(() {
+                                _listingNegotiable =
+                                    value == _pricingModeNegotiable;
+                                if (!_listingNegotiable) {
+                                  _selectedPriceUnit =
+                                      coercePriceUnitForCategory(
+                                        _selectedCategory,
+                                        _selectedPriceUnit,
+                                      );
+                                }
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          if (!_listingNegotiable)
+                            AppDropdownField<String>(
+                              value: _selectedPriceUnit,
+                              labelText: AppText.t(
+                                context,
+                                'หน่วยราคา (บาท) *',
+                                'Price unit (THB) *',
+                              ),
+                              items: priceUnitsForCategory(_selectedCategory)
+                                  .map(
+                                    (String u) => DropdownMenuItem<String>(
+                                      value: u,
+                                      child: Text(priceUnitLabel(context, u)),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (String? value) {
+                                setState(() => _selectedPriceUnit = value);
+                              },
+                            ),
+                          if (!_listingNegotiable) const SizedBox(height: 12),
+                          AppTextField(
+                            controller: _priceController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            labelText: AppText.t(
+                              context,
+                              'รายการราคา (บาท) *',
+                              'List price (THB) *',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          AppDropdownField<String>(
+                            value: _selectedQuantityUnit,
+                            labelText: AppText.t(
+                              context,
+                              'หน่วยของจำนวนที่มี *',
+                              'Quantity available (unit) *',
+                            ),
+                            items: listingQuantityUnitDropdownValues()
+                                .map(
+                                  (String u) => DropdownMenuItem<String>(
+                                    value: u,
+                                    child: Text(quantityUnitLabel(context, u)),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (String? value) {
+                              setState(() {
+                                _selectedQuantityUnit = value;
+                                if (!isListingQuantityUnitCustomChoice(value)) {
+                                  _customQuantityUnitController.clear();
+                                }
+                              });
+                            },
+                          ),
+                          if (isListingQuantityUnitCustomChoice(
+                            _selectedQuantityUnit,
+                          )) ...<Widget>[
+                            const SizedBox(height: 12),
+                            AppTextField(
+                              controller: _customQuantityUnitController,
+                              labelText: AppText.t(
+                                context,
+                                'ระบุหน่วยเอง (เช่น ตร.ม. วิ่ง, ต่อเมตร)',
+                                'Custom unit (e.g. sq.m run, per metre)',
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          AppTextField(
+                            controller: _quantityController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            labelText: AppText.t(
+                              context,
+                              'จำนวนทั้งหมดที่มี *',
+                              'Total quantity available *',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          RegionProvinceDistrictSelector(
+                            showRegionSelector: false,
+                            selectedRegion: _selectedRegion,
+                            selectedProvince: _selectedProvince,
+                            selectedAmphoe: _selectedAmphoe,
+                            requiredMark: '*',
+                            regionLabelText: AppText.t(
+                              context,
+                              'ภูมิภาค',
+                              'Region',
+                            ),
+                            provinceLabelText: AppText.t(
+                              context,
+                              'จังหวัด',
+                              'Province',
+                            ),
+                            districtLabelText: amphoeOptions.isEmpty
+                                ? AppText.t(
+                                    context,
+                                    'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
+                                    'District (not available for this province)',
+                                  )
+                                : AppText.t(context, 'อำเภอ', 'District'),
+                            allRegionsLabelText: AppText.t(
+                              context,
+                              'ทุกภูมิภาค',
+                              'All regions',
+                            ),
+                            allProvincesLabelText: AppText.t(
+                              context,
+                              'ทุกจังหวัด',
+                              'All provinces',
+                            ),
+                            onRegionChanged: (String? value) {
+                              setState(() {
+                                _selectedRegion = value;
+                                _selectedProvince = null;
+                                _selectedAmphoe = null;
+                              });
+                            },
+                            onProvinceChanged: (String? value) {
+                              setState(() {
+                                _selectedProvince = value;
+                                _selectedAmphoe = null;
+                                _selectedRegion = regionForProvince(value);
+                              });
+                            },
+                            onAmphoeChanged: (String? value) {
+                              setState(() {
+                                _selectedAmphoe = value;
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          AppTextField(
+                            controller: _sellerLineController,
+                            labelText: AppText.t(
+                              context,
+                              'LINE ID (เติมจากโปรไฟล์ได้ — แก้ไขได้)',
+                              'LINE ID (prefilled from profile when set)',
+                            ),
+                          ),
                           const SizedBox(height: 22),
                           if (_isSaving && _saveStatusMessage != null) ...<Widget>[
                             Text(

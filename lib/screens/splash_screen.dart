@@ -1,8 +1,10 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../app_navigator.dart';
 import '../constants/app_colors.dart';
 import '../l10n/app_text.dart';
+import '../services/pending_deep_link.dart';
 import '../widgets/agrithai_brand.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -21,10 +23,19 @@ class _SplashScreenState extends State<SplashScreen> {
 
   Future<void> _bootstrap() async {
     await Future<void>.delayed(const Duration(seconds: 2));
-    if (!mounted) return;
-    final user = FirebaseAuth.instance.currentUser;
-    final target = user == null ? '/login' : '/home';
-    Navigator.of(context).pushReplacementNamed(target);
+    final NavigatorState? nav = appNavigatorKey.currentState;
+    if (nav == null) return;
+    final String? pending = PendingDeepLink.takeListingId();
+    final User? user = FirebaseAuth.instance.currentUser;
+    final String target = user == null ? '/login' : '/home';
+    await nav.pushReplacementNamed(target);
+    if (pending != null) {
+      if (user != null) {
+        nav.pushNamed('/listing-detail', arguments: pending);
+      } else {
+        PendingDeepLink.setListingId(pending);
+      }
+    }
   }
 
   @override

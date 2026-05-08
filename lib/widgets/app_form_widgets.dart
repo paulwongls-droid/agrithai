@@ -49,12 +49,15 @@ class AppDropdownField<T> extends StatelessWidget {
     required this.labelText,
     required this.items,
     required this.onChanged,
+    this.selectedItemBuilder,
   });
 
   final T? value;
   final String labelText;
   final List<DropdownMenuItem<T>> items;
   final ValueChanged<T?>? onChanged;
+  /// When set, controls how each option appears when the field is collapsed.
+  final DropdownButtonBuilder? selectedItemBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +66,7 @@ class AppDropdownField<T> extends StatelessWidget {
       decoration: AppFormWidgets.inputDecoration(labelText),
       items: items,
       onChanged: onChanged,
+      selectedItemBuilder: selectedItemBuilder,
     );
   }
 }

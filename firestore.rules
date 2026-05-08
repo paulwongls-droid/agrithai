@@ -1,0 +1,538 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function supportCategoryOk(c) {
+      return c in ['account', 'listing', 'offer', 'transaction', 'abuse', 'other'];
+    }
+
+    function ticketCreateKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'createdBy',
+        'category',
+        'subject',
+        'status',
+        'context',
+        'createdAt',
+        'updatedAt',
+        'lastMessageAt',
+        'lastMessagePreview',
+        'clientCreatedAtMs'
+      ]);
+    }
+
+    function ticketContextOk() {
+      return !('context' in request.resource.data)
+        || (request.resource.data.context is map
+            && request.resource.data.context.keys()
+                .hasOnly(['listingId', 'offerId', 'transactionId']));
+    }
+
+    function messageKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'senderId',
+        'senderRole',
+        'text',
+        'createdAt',
+        'clientCreatedAtMs'
+      ]);
+    }
+
+    function messageCreateOk(ticketId) {
+      let ticket = get(/databases/$(database)/documents/supportTickets/$(ticketId)).data;
+      return messageKeysOk()
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 1000
+        && request.resource.data.senderRole in ['user', 'admin']
+        && (
+          (isAdmin() && request.resource.data.senderRole == 'admin')
+          || (!isAdmin()
+              && request.resource.data.senderRole == 'user'
+              && ticket.createdBy == request.auth.uid
+              && ticket.status != 'closed')
+        );
+    }
+
+    // -------------------------------
+    // Marketplace: offers + chat + transactions + reviews
+    // -------------------------------
+
+    // UIDs in Firestore docs sometimes include stray spaces; the app trims on write.
+    function uidEqTrimmed(uid, s) {
+      return s is string && s.trim() == uid;
+    }
+
+    function stringTrimEq(a, b) {
+      return a is string && b is string && a.trim() == b.trim();
+    }
+
+    function isListingSeller(listingId) {
+      return signedIn() && listingSellerId(listingId) == request.auth.uid;
+    }
+
+    // Canonical listing seller uid for comparisons (trimmed string, or '' if invalid).
+    function listingSellerId(listingId) {
+      let sid = get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId;
+      return sid is string ? sid.trim() : '';
+    }
+
+    function listingSnapshotData(listingId) {
+      return get(/databases/$(database)/documents/listings/$(listingId)).data;
+    }
+
+    // Firestore rules distinguish int vs float; Dart may send whole-number offers as int.
+    function isNumeric(x) {
+      return x is int || x is float;
+    }
+
+    function listingListPrice(L) {
+      return ('price' in L && isNumeric(L.price)) ? L.price : 0;
+    }
+
+    // Thai text is fine in Firestore; failures usually come from invisible Unicode
+    // (NBSP, ZWSP) or odd spacing—not "unrecognizable" Thai. Collapse all Unicode
+    // space runs to a single ASCII space, then compare to [negotiablePriceUnitThai].
+    function listingPriceUnitNegotiable(listingId) {
+      let pu = listingSnapshotData(listingId).priceUnit;
+      return pu is string
+        && pu.trim().replace('[[:space:]]+', ' ') == 'บาท ต่อรอง';
+    }
+
+    // Offers only when listing.priceUnit is negotiable (Thai label stored in documents).
+    function listingAllowsBuyerOffers(listingId) {
+      return listingPriceUnitNegotiable(listingId);
+    }
+
+    // Negotiable listings with a positive list price: enforce minimum offer (80%).
+    function negotiableOfferAmountOk(listingId, amount) {
+      let L = listingSnapshotData(listingId);
+      let listPrice = listingListPrice(L);
+      return !(listingPriceUnitNegotiable(listingId) && listPrice > 0)
+        || amount >= listPrice * 0.8;
+    }
+
+    function isConversationMember(conversationId) {
+      let c = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+      return signedIn()
+        && (uidEqTrimmed(request.auth.uid, c.buyerId)
+            || uidEqTrimmed(request.auth.uid, c.sellerId));
+    }
+
+    function isTransactionMember(transactionId) {
+      let t = get(/databases/$(database)/documents/transactions/$(transactionId)).data;
+      return signedIn()
+        && (uidEqTrimmed(request.auth.uid, t.buyerId)
+            || uidEqTrimmed(request.auth.uid, t.sellerId));
+    }
+
+    // Flutter/web clients may omit map entries whose value is null; allow create
+    // with or without an explicit respondedAt field (must be unset when present).
+    function offerCreateKeysOk() {
+      let k = request.resource.data.keys();
+      return k.hasOnly([
+        'buyerId',
+        'sellerId',
+        'amount',
+        'status',
+        'createdAt',
+        'expiresAt',
+        'conversationId',
+        'transactionId'
+      ])
+        || k.hasOnly([
+          'buyerId',
+          'sellerId',
+          'amount',
+          'status',
+          'createdAt',
+          'respondedAt',
+          'expiresAt',
+          'conversationId',
+          'transactionId'
+        ]);
+    }
+
+    function offerRespondedAtUnset() {
+      return !('respondedAt' in request.resource.data)
+        || request.resource.data.respondedAt == null;
+    }
+
+    // Client sets expiresAt from device clock; rules compare to server time.
+    // Allow generous skew so fast/slow device clocks do not deny writes (was 8d cap;
+    // a device ~1d ahead made "now + 7d" exceed that and return permission-denied).
+    function offerExpiresAtWindowOk(ts) {
+      return ts is timestamp
+        && ts >= request.time - duration.value(86400, 's')
+        && ts <= request.time + duration.value(1209600, 's');
+    }
+
+    function offerSevenDaysAfter(ts) {
+      return ts is timestamp
+        && request.time >= ts + duration.value(604800, 's');
+    }
+
+    function offerPendingTimeElapsed() {
+      return resource.data.status == 'pending'
+        && (
+          (
+            ('expiresAt' in resource.data)
+            && resource.data.expiresAt is timestamp
+            && request.time >= resource.data.expiresAt
+          )
+          || (
+            (!('expiresAt' in resource.data) || resource.data.expiresAt == null)
+            && ('createdAt' in resource.data)
+            && resource.data.createdAt is timestamp
+            && offerSevenDaysAfter(resource.data.createdAt)
+          )
+        );
+    }
+
+    function offerPendingNotExpired() {
+      return !(resource.data.status == 'pending')
+        || (
+          (
+            ('expiresAt' in resource.data)
+            && resource.data.expiresAt is timestamp
+            && request.time < resource.data.expiresAt
+          )
+          || (
+            (!('expiresAt' in resource.data) || resource.data.expiresAt == null)
+            && ('createdAt' in resource.data)
+            && resource.data.createdAt is timestamp
+            && request.time < resource.data.createdAt + duration.value(604800, 's')
+          )
+        );
+    }
+
+    function offerRenewDiffOk() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly([
+          'amount',
+          'status',
+          'createdAt',
+          'respondedAt',
+          'expiresAt',
+          'conversationId',
+          'transactionId',
+          'buyerId',
+          'sellerId'
+        ]);
+    }
+
+    function conversationKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'listingId',
+        'buyerId',
+        'sellerId',
+        'createdAt',
+        'updatedAt',
+        'lastMessageAt',
+        'lastMessagePreview'
+      ]);
+    }
+
+    function convoMessageKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'senderId',
+        'text',
+        'createdAt',
+        'clientCreatedAtMs'
+      ]);
+    }
+
+    function transactionKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'listingId',
+        'buyerId',
+        'sellerId',
+        'offerId',
+        'conversationId',
+        'agreedAmount',
+        'status',
+        'createdAt',
+        'updatedAt',
+        'completedAt'
+      ]);
+    }
+
+    function reviewKeysOk() {
+      return request.resource.data.keys().hasOnly([
+        'authorId',
+        'sellerId',
+        'buyerId',
+        'score',
+        'text',
+        'createdAt'
+      ]);
+    }
+
+    // collectionGroup('offers'): split list vs get so queries align with rules
+    // (list must not depend on document id / offerId — see Firebase query-rule docs).
+    match /{path=**}/offers/{offerId} {
+      allow list: if signedIn()
+        && (resource.data.buyerId == request.auth.uid
+            || resource.data.sellerId == request.auth.uid);
+
+      allow get: if signedIn()
+        && (
+          (
+            !exists(/databases/$(database)/documents/$(path)/offers/$(offerId))
+            && request.auth.uid == offerId
+          )
+          || (
+            exists(/databases/$(database)/documents/$(path)/offers/$(offerId))
+            && (
+              resource.data.buyerId == request.auth.uid
+              || resource.data.sellerId == request.auth.uid
+              || request.auth.uid == offerId
+            )
+          )
+        );
+    }
+
+    match /supportTickets/{ticketId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.createdBy == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() > 0
+        && request.resource.data.subject.size() <= 200
+        && supportCategoryOk(request.resource.data.category)
+        && ticketCreateKeysOk()
+        && ticketContextOk();
+
+      allow update: if isAdmin()
+        || (signedIn()
+            && resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdBy == resource.data.createdBy
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['updatedAt', 'lastMessageAt', 'lastMessagePreview', 'status']));
+
+      allow delete: if false;
+    }
+
+    match /supportTickets/{ticketId}/messages/{messageId} {
+      allow read: if isAdmin()
+        || (signedIn()
+            && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.createdBy
+              == request.auth.uid);
+
+      allow create: if signedIn() && messageCreateOk(ticketId);
+
+      allow update, delete: if false;
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.sellerId is string
+        && request.resource.data.sellerId.trim() == request.auth.uid;
+      allow update, delete: if request.auth != null
+        && resource.data.sellerId is string
+        && resource.data.sellerId.trim() == request.auth.uid;
+
+      match /offers/{offerId} {
+        allow list: if signedIn()
+          && (resource.data.buyerId == request.auth.uid
+              || resource.data.sellerId == request.auth.uid);
+
+        allow get: if signedIn()
+          && (
+            (
+              !exists(/databases/$(database)/documents/listings/$(listingId)/offers/$(offerId))
+              && request.auth.uid == offerId
+            )
+            || (
+              exists(/databases/$(database)/documents/listings/$(listingId)/offers/$(offerId))
+              && (
+                resource.data.buyerId == request.auth.uid
+                || resource.data.sellerId == request.auth.uid
+                || request.auth.uid == offerId
+              )
+            )
+          );
+
+        // One canonical doc per buyer: document id must equal buyer uid.
+        allow create: if signedIn()
+          && offerId == request.auth.uid
+          && offerCreateKeysOk()
+          && request.resource.data.buyerId is string
+          && request.resource.data.buyerId.trim() == request.auth.uid
+          && request.resource.data.sellerId is string
+          && request.resource.data.sellerId.trim() == listingSellerId(listingId)
+          && listingAllowsBuyerOffers(listingId)
+          && negotiableOfferAmountOk(listingId, request.resource.data.amount)
+          && isNumeric(request.resource.data.amount)
+          && request.resource.data.amount > 0
+          && request.resource.data.status == 'pending'
+          && offerRespondedAtUnset()
+          && offerExpiresAtWindowOk(request.resource.data.expiresAt)
+          && request.resource.data.transactionId == ''
+          && request.resource.data.conversationId is string;
+
+        allow update: if signedIn()
+          && (
+            (
+              isListingSeller(listingId)
+              && resource.data.status == 'pending'
+              && offerPendingNotExpired()
+              && stringTrimEq(request.resource.data.buyerId, resource.data.buyerId)
+              && stringTrimEq(request.resource.data.sellerId, resource.data.sellerId)
+              && (
+                (
+                  request.resource.data.status == 'accepted'
+                  && request.resource.data.diff(resource.data).affectedKeys()
+                      .hasOnly(['status', 'respondedAt', 'transactionId'])
+                )
+                || (
+                  request.resource.data.status == 'declined'
+                  && request.resource.data.diff(resource.data).affectedKeys()
+                      .hasOnly(['status', 'respondedAt'])
+                )
+              )
+            )
+            || (
+              (uidEqTrimmed(request.auth.uid, resource.data.buyerId)
+                  || request.auth.uid == offerId)
+              && resource.data.status == 'pending'
+              && request.resource.data.status == 'cancelled'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['status', 'respondedAt'])
+            )
+            || (
+              (uidEqTrimmed(request.auth.uid, resource.data.buyerId)
+                  || request.auth.uid == offerId)
+              && resource.data.status == 'pending'
+              && offerPendingTimeElapsed()
+              && request.resource.data.status == 'expired'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['status', 'respondedAt'])
+            )
+            || (
+              (uidEqTrimmed(request.auth.uid, resource.data.buyerId)
+                  || request.auth.uid == offerId)
+              && request.resource.data.status == 'pending'
+              && request.resource.data.buyerId is string
+              && request.resource.data.buyerId.trim() == request.auth.uid
+              && request.resource.data.sellerId is string
+              && request.resource.data.sellerId.trim() == listingSellerId(listingId)
+              && listingAllowsBuyerOffers(listingId)
+              && negotiableOfferAmountOk(listingId, request.resource.data.amount)
+              && isNumeric(request.resource.data.amount)
+              && request.resource.data.amount > 0
+              && offerExpiresAtWindowOk(request.resource.data.expiresAt)
+              && offerRenewDiffOk()
+              && (
+                resource.data.status in ['declined', 'cancelled', 'expired']
+                // Pending renew: active window ended OR malformed/missing deadline fields.
+                || (resource.data.status == 'pending' && !offerPendingNotExpired())
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    match /conversations/{conversationId} {
+      allow read: if signedIn()
+        && (uidEqTrimmed(request.auth.uid, resource.data.buyerId)
+            || uidEqTrimmed(request.auth.uid, resource.data.sellerId)
+            || isAdmin());
+
+      // Either participant can create, but must match listing seller id.
+      allow create: if signedIn()
+        && conversationKeysOk()
+        && request.resource.data.buyerId is string
+        && request.resource.data.buyerId.trim() == request.auth.uid
+        && request.resource.data.sellerId is string
+        && request.resource.data.sellerId.trim()
+            == listingSellerId(request.resource.data.listingId);
+
+      // Only update metadata fields; members only.
+      allow update: if signedIn()
+        && isConversationMember(conversationId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['updatedAt', 'lastMessageAt', 'lastMessagePreview']);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if signedIn() && isConversationMember(conversationId);
+        allow create: if signedIn()
+          && isConversationMember(conversationId)
+          && convoMessageKeysOk()
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1500;
+        allow update, delete: if false;
+      }
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if signedIn()
+        && (uidEqTrimmed(request.auth.uid, resource.data.buyerId)
+            || uidEqTrimmed(request.auth.uid, resource.data.sellerId)
+            || isAdmin());
+
+      // Seller creates transaction when accepting an offer.
+      allow create: if signedIn()
+        && transactionKeysOk()
+        && request.resource.data.sellerId is string
+        && request.resource.data.sellerId.trim() == request.auth.uid
+        && request.resource.data.sellerId.trim()
+            == listingSellerId(request.resource.data.listingId)
+        && request.resource.data.buyerId is string
+        && request.resource.data.status in ['active', 'completed'];
+
+      allow update: if signedIn()
+        && isTransactionMember(transactionId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'updatedAt', 'completedAt']);
+
+      allow delete: if false;
+
+      match /reviews/{reviewId} {
+        allow read: if true;
+        // Each participant can create exactly one review doc keyed by their uid.
+        allow create: if signedIn()
+          && isTransactionMember(transactionId)
+          && reviewKeysOk()
+          && reviewId == request.auth.uid
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.score is number
+          && request.resource.data.score >= 0
+          && request.resource.data.score <= 5
+          && get(/databases/$(database)/documents/transactions/$(transactionId)).data.status == 'completed';
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null
+        && request.auth.uid == userId;
+
+      match /likedListings/{listingId} {
+        allow read, write: if request.auth != null
+          && request.auth.uid == userId;
+      }
+    }
+  }
+}

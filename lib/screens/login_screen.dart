@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../l10n/app_text.dart';
 import '../services/auth_service.dart';
+import '../services/pending_deep_link.dart';
 import '../widgets/app_form_widgets.dart';
 import '../widgets/language_menu_button.dart';
 import '../utils/thai_phone.dart';
@@ -212,6 +213,7 @@ class _LoginScreenState extends State<LoginScreen> {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(builder: (_) => const HomeScreen()),
       );
+      PendingDeepLink.openListingIfPendingAfterFrame();
     }
   }
 

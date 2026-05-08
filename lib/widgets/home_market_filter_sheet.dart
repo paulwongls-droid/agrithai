@@ -5,7 +5,8 @@ import '../constants/listing_categories.dart';
 import '../constants/thai_provinces.dart';
 import '../l10n/app_text.dart';
 
-/// Multi-select regions (Thai keys). Returns updated set on Apply, or null if cancelled.
+/// Regions only. Returns normalized selection: empty set means **all regions**
+/// (no query filter). Partial non-empty set restricts by those Thai region keys.
 Future<Set<String>?> showHomeRegionFilterSheet({
   required BuildContext context,
   required Set<String> initialSelected,
@@ -14,15 +15,7 @@ Future<Set<String>?> showHomeRegionFilterSheet({
     context: context,
     isScrollControlled: true,
     builder: (BuildContext sheetContext) {
-      return _MultiSelectFilterSheet(
-        title: AppText.t(sheetContext, 'เลือกภูมิภาค', 'Select regions'),
-        subtitle: AppText.t(
-          sheetContext,
-          'เลือกได้หลายภูมิภาค หรือเว้นว่างเพื่อดูทั้งหมด',
-          'Pick one or more, or leave all off to show every region.',
-        ),
-        orderedKeys: thaiRegions,
-        labelBuilder: (String key) => regionLabel(sheetContext, key),
+      return _RegionFilterSheet(
         initialSelected: initialSelected,
       );
     },
@@ -51,6 +44,164 @@ Future<Set<String>?> showHomeCategoryFilterSheet({
       );
     },
   );
+}
+
+class _RegionFilterSheet extends StatefulWidget {
+  const _RegionFilterSheet({required this.initialSelected});
+
+  final Set<String> initialSelected;
+
+  @override
+  State<_RegionFilterSheet> createState() => _RegionFilterSheetState();
+}
+
+class _RegionFilterSheetState extends State<_RegionFilterSheet> {
+  late Set<String> _draft;
+
+  bool get _allSelected =>
+      _draft.length == thaiRegions.length && thaiRegions.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialSelected.isEmpty) {
+      _draft = Set<String>.from(thaiRegions);
+    } else {
+      _draft = Set<String>.from(widget.initialSelected);
+    }
+  }
+
+  Set<String> _normalizedResult() {
+    if (_draft.isEmpty || _draft.length == thaiRegions.length) {
+      return <String>{};
+    }
+    return Set<String>.from(_draft);
+  }
+
+  void _setMaster(bool selectAll) {
+    setState(() {
+      if (selectAll) {
+        _draft = Set<String>.from(thaiRegions);
+      } else {
+        _draft.clear();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double bottomInset = MediaQuery.of(context).padding.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset + 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    AppText.t(context, 'เลือกภูมิภาค', 'Select regions'),
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              AppText.t(
+                context,
+                'เลือก “ทุกภูมิภาค” หรือเลือกหลายภูมิภาค',
+                'Choose “All regions” or pick specific regions.',
+              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: AppColors.black54),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.5,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: <Widget>[
+                CheckboxListTile(
+                  value: _allSelected,
+                  onChanged: (bool? on) {
+                    if (on == true) {
+                      _setMaster(true);
+                    } else {
+                      _setMaster(false);
+                    }
+                  },
+                  title: Text(
+                    AppText.t(context, 'ทุกภูมิภาค', 'All regions'),
+                  ),
+                  activeColor: AppColors.primaryGreen,
+                  checkColor: AppColors.white,
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                for (final String key in thaiRegions)
+                  CheckboxListTile(
+                    value: _draft.contains(key),
+                    onChanged: (bool? on) {
+                      setState(() {
+                        if (on == true) {
+                          _draft.add(key);
+                        } else {
+                          _draft.remove(key);
+                        }
+                      });
+                    },
+                    title: Text(regionLabel(context, key)),
+                    activeColor: AppColors.primaryGreen,
+                    checkColor: AppColors.white,
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(
+              children: <Widget>[
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _draft = Set<String>.from(thaiRegions);
+                    });
+                  },
+                  child: Text(AppText.t(context, 'ล้างตัวเลือก', 'Clear')),
+                ),
+                const Spacer(),
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(_normalizedResult()),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primaryGreen,
+                    foregroundColor: AppColors.white,
+                  ),
+                  child: Text(AppText.t(context, 'นำไปใช้', 'Apply')),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MultiSelectFilterSheet extends StatefulWidget {
@@ -115,7 +266,7 @@ class _MultiSelectFilterSheetState extends State<_MultiSelectFilterSheet> {
               widget.subtitle,
               style: Theme.of(
                 context,
-              ).textTheme.bodyMedium?.copyWith(color: Colors.black54),
+              ).textTheme.bodyMedium?.copyWith(color: AppColors.black54),
             ),
           ),
           const SizedBox(height: 8),

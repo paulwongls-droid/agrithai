@@ -60,7 +60,7 @@ class ListingModel {
   }) {
     return ListingModel(
       listingId: listingId,
-      sellerId: (map['sellerId'] as String?) ?? '',
+      sellerId: ((map['sellerId'] as String?) ?? '').trim(),
       sellerName: (map['sellerName'] as String?) ?? '',
       sellerPhone: (map['sellerPhone'] as String?) ?? '',
       sellerLine: (map['sellerLine'] as String?) ?? '',
@@ -78,7 +78,7 @@ class ListingModel {
       province: (map['province'] as String?) ?? '',
       amphoe: (map['amphoe'] as String?) ?? '',
       region: _regionFromMap(map),
-      status: (map['status'] as String?) ?? '',
+      status: _normalizedListingStatus(map),
       isFeatured: (map['isFeatured'] as bool?) ?? false,
       viewCount: (map['viewCount'] as num?)?.toInt() ?? 0,
       createdAt: _parseDateTime(map['createdAt']),
@@ -184,6 +184,18 @@ String _regionFromMap(Map<String, dynamic> map) {
   }
   final String province = (map['province'] as String?)?.trim() ?? '';
   return regionForProvince(province) ?? '';
+}
+
+/// Docs may omit [status]; treat as active unless [soldAt] implies sold.
+String _normalizedListingStatus(Map<String, dynamic> map) {
+  final String s = ((map['status'] as String?) ?? '').trim();
+  if (s.isNotEmpty) {
+    return s;
+  }
+  if (_parseDateTime(map['soldAt']) != null) {
+    return 'sold';
+  }
+  return 'active';
 }
 
 DateTime? _parseDateTime(dynamic value) {

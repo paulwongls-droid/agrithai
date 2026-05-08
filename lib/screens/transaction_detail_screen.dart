@@ -1,0 +1,325 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../constants/app_colors.dart';
+import '../l10n/app_text.dart';
+import '../models/transaction_model.dart';
+import '../models/transaction_review_model.dart';
+import '../services/transaction_service.dart';
+import '../widgets/agrithai_brand.dart';
+import '../widgets/language_menu_button.dart';
+
+class TransactionDetailScreen extends StatefulWidget {
+  const TransactionDetailScreen({super.key, required this.transactionId});
+
+  final String transactionId;
+
+  @override
+  State<TransactionDetailScreen> createState() => _TransactionDetailScreenState();
+}
+
+class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
+  final TransactionService _transactionService = TransactionService();
+  final TextEditingController _reviewText = TextEditingController();
+  double _score = 5;
+  bool _saving = false;
+
+  Widget _starRating({
+    required double value,
+    required bool enabled,
+    required void Function(double v) onChanged,
+    double size = 28,
+  }) {
+    final int selected = value.round().clamp(1, 5);
+    return Row(
+      children: List<Widget>.generate(5, (i) {
+        final int star = i + 1;
+        final bool on = star <= selected;
+        return IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          onPressed: enabled ? () => onChanged(star.toDouble()) : null,
+          icon: Icon(
+            on ? Icons.star_rounded : Icons.star_outline_rounded,
+            color: Colors.amber,
+            size: size,
+          ),
+        );
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    _reviewText.dispose();
+    super.dispose();
+  }
+
+  void _snack(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _markCompleted(TransactionModel tx) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await _transactionService.markCompleted(tx.transactionId);
+      if (!mounted) return;
+      _snack(AppText.t(context, 'ทำรายการสำเร็จแล้ว', 'Marked as completed.'));
+    } catch (_) {
+      if (!mounted) return;
+      _snack(AppText.t(context, 'ทำรายการไม่สำเร็จ', 'Action failed.'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _submitReview(TransactionModel tx, String uid) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final bool ok = await _transactionService.submitReview(
+        tx: tx,
+        authorId: uid,
+        score: _score,
+        text: _reviewText.text,
+      );
+      if (!mounted) return;
+      if (!ok) {
+        _snack(
+          AppText.t(
+            context,
+            'ให้คะแนนไม่สำเร็จ (อาจให้ไปแล้วหรือยังไม่เสร็จสิ้น)',
+            'Could not submit (already reviewed or not completed).',
+          ),
+        );
+        return;
+      }
+      _reviewText.clear();
+      _snack(AppText.t(context, 'ขอบคุณสำหรับรีวิว', 'Thanks for your review.'));
+    } catch (_) {
+      if (!mounted) return;
+      _snack(AppText.t(context, 'ให้คะแนนไม่สำเร็จ', 'Could not submit.'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final User? user = FirebaseAuth.instance.currentUser;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: AppColors.primaryGreen,
+        foregroundColor: AppColors.white,
+        title: BrandedAppBarTitle(AppText.t(context, 'การซื้อขาย', 'Transaction')),
+        actions: const <Widget>[
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+            child: LanguageMenuButton(iconColor: AppColors.white),
+          ),
+        ],
+      ),
+      body: user == null
+          ? Center(
+              child: Text(
+                AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.'),
+              ),
+            )
+          : StreamBuilder<TransactionModel?>(
+              stream: _transactionService.watchTransaction(widget.transactionId),
+              builder: (context, snap) {
+                final TransactionModel? tx = snap.data;
+                if (snap.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        AppText.t(
+                          context,
+                          'โหลดไม่สำเร็จหรือไม่มีสิทธิ์',
+                          'Could not load or access denied.',
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+                if (snap.connectionState == ConnectionState.waiting && tx == null) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (tx == null) {
+                  return Center(
+                    child: Text(
+                      AppText.t(context, 'ไม่พบรายการ', 'Transaction not found.'),
+                    ),
+                  );
+                }
+
+                final bool canComplete = tx.status != 'completed';
+
+                return Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryTint06,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              AppText.t(context, 'สถานะ', 'Status'),
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(tx.status),
+                            const SizedBox(height: 8),
+                            Text(
+                              AppText.t(
+                                context,
+                                'ราคาที่ตกลง: ฿${tx.agreedAmount.toStringAsFixed(0)}',
+                                'Agreed: ฿${tx.agreedAmount.toStringAsFixed(0)}',
+                              ),
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (canComplete)
+                        FilledButton(
+                          onPressed: _saving ? null : () => _markCompleted(tx),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.primaryGreen,
+                            foregroundColor: AppColors.white,
+                            minimumSize: const Size.fromHeight(48),
+                          ),
+                          child: Text(
+                            AppText.t(
+                              context,
+                              'ทำรายการสำเร็จ',
+                              'Mark completed',
+                            ),
+                          ),
+                        ),
+                      if (!canComplete) ...<Widget>[
+                        Text(
+                          AppText.t(
+                            context,
+                            'ทำรายการเสร็จสิ้นแล้ว คุณสามารถให้คะแนนกันได้',
+                            'Completed. You can rate each other.',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        StreamBuilder<List<TransactionReviewModel>>(
+                          stream: _transactionService.watchReviews(
+                            transactionId: tx.transactionId,
+                          ),
+                          builder: (context, reviewSnap) {
+                            final List<TransactionReviewModel> reviews =
+                                reviewSnap.data ?? const <TransactionReviewModel>[];
+                            final bool already = reviews.any((r) => r.reviewId == user.uid);
+                            if (already) {
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade50,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  AppText.t(
+                                    context,
+                                    'คุณให้คะแนนแล้ว',
+                                    'You already reviewed.',
+                                  ),
+                                ),
+                              );
+                            }
+                            final bool iAmBuyer = user.uid == tx.buyerId;
+                            final bool iAmSeller = user.uid == tx.sellerId;
+                            final String reviewingTh = iAmBuyer
+                                ? 'คุณกำลังให้คะแนน “ผู้ขาย”'
+                                : (iAmSeller ? 'คุณกำลังให้คะแนน “ผู้ซื้อ”' : 'คุณกำลังให้คะแนนคู่ค้า');
+                            final String reviewingEn = iAmBuyer
+                                ? 'You are reviewing the seller.'
+                                : (iAmSeller
+                                      ? 'You are reviewing the buyer.'
+                                      : 'You are reviewing the counterparty.');
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade200),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    AppText.t(context, 'ให้คะแนน', 'Leave a rating'),
+                                    style: const TextStyle(fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    AppText.t(context, reviewingTh, reviewingEn),
+                                    style: TextStyle(
+                                      color: Colors.grey.shade600,
+                                      fontSize: 12,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _starRating(
+                                    value: _score,
+                                    enabled: !_saving,
+                                    onChanged: (v) => setState(() => _score = v),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _reviewText,
+                                    maxLines: 3,
+                                    decoration: InputDecoration(
+                                      hintText: AppText.t(
+                                        context,
+                                        'ตัวอย่าง: ตอบไว ซื้อขายราบรื่น คุยง่าย ตกลงกันได้ดี แนะนำครับ/ค่ะ',
+                                        'Example: Responded quickly, the deal was smooth, and communication was easy. Would trade again.',
+                                      ),
+                                      hintStyle: TextStyle(
+                                        color: Colors.grey.shade400,
+                                        fontStyle: FontStyle.italic,
+                                        height: 1.25,
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  FilledButton(
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _submitReview(tx, user.uid),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppColors.primaryGreen,
+                                      foregroundColor: AppColors.white,
+                                    ),
+                                    child: Text(AppText.t(context, 'ส่งรีวิว', 'Submit')),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+

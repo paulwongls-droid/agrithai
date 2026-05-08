@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../constants/app_colors.dart';
@@ -11,15 +12,20 @@ import '../constants/thai_provinces.dart';
 import '../l10n/app_text.dart';
 import '../models/listing_model.dart';
 import '../models/user_model.dart';
+import '../services/admin_claim_service.dart';
 import '../services/auth_service.dart';
 import '../services/listing_service.dart';
+import '../services/pending_deep_link.dart';
 import '../services/storage_service.dart';
 import '../widgets/agrithai_brand.dart';
 import '../widgets/app_form_widgets.dart';
 import '../widgets/language_menu_button.dart';
 import '../widgets/localized_location_widgets.dart';
 import '../utils/image_upload_preprocess.dart';
+import 'admin_support_inbox_screen.dart';
 import 'login_screen.dart';
+import 'my_market_screen.dart';
+import 'support_tickets_screen.dart';
 import 'third_party_notices_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -46,6 +52,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final Set<String> _selectedFarmCategories = <String>{};
   String? _selectedProvince;
   String? _selectedAmphoe;
+  bool _isSupportAdmin = false;
+  /// When false, profile fields are read-only until the user taps Edit profile.
+  bool _isEditing = false;
 
   List<String> _orderedSelectedFarmCategories() {
     return listingMainCategories
@@ -69,8 +78,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadProfile() async {
     final profile = await _authService.getCurrentUser();
+    final User? authUser = FirebaseAuth.instance.currentUser;
+    bool isAdmin = false;
+    if (authUser != null) {
+      isAdmin = await AdminClaimService().userIsSupportAdmin();
+    }
     if (!mounted) return;
     _existingProfile = profile;
+    _isSupportAdmin = isAdmin;
     _displayNameController.text = profile?.displayName ?? '';
     _phoneController.text =
         FirebaseAuth.instance.currentUser?.phoneNumber ?? profile?.phone ?? '';
@@ -84,7 +99,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _selectedAmphoe = profile?.amphoe.isNotEmpty == true
         ? profile!.amphoe
         : null;
-    setState(() => _isLoading = false);
+    _pickedProfileImage = null;
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _isEditing = profile == null;
+    });
   }
 
   ImageProvider<Object>? _profileImageProvider() {
@@ -159,6 +179,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return;
     }
 
+    final bool wasNewProfile = _existingProfile == null;
     setState(() => _isSaving = true);
     try {
       String profileImageUrl = _existingProfile?.profileImage ?? '';
@@ -216,6 +237,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() {
         _existingProfile = profile;
         _pickedProfileImage = null;
+        _isEditing = false;
       });
       try {
         await _loadProfile().timeout(const Duration(seconds: 15));
@@ -224,6 +246,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
       if (!mounted) return;
       _showSnack(AppText.t(context, 'บันทึกข้อมูลแล้ว', 'Profile saved.'));
+      if (wasNewProfile) {
+        PendingDeepLink.openListingIfPendingAfterFrame();
+      }
     } catch (error) {
       if (mounted) {
         _showSnack(
@@ -285,6 +310,78 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _beginEditing() {
+    setState(() => _isEditing = true);
+  }
+
+  Future<void> _cancelEditing() async {
+    if (_existingProfile == null) return;
+    await _loadProfile();
+  }
+
+  Widget _profileLabeledValue(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(label, style: AppTextStyles.profileLabel),
+          const SizedBox(height: 4),
+          Text(
+            value.isEmpty ? '—' : value,
+            style: AppTextStyles.profileValue,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileAvatar() {
+    final Widget avatar = CircleAvatar(
+      radius: 44,
+      backgroundColor: AppColors.primaryTint12,
+      backgroundImage: _profileImageProvider(),
+      child:
+          (_pickedProfileImage == null &&
+              (_existingProfile?.profileImage.isEmpty ?? true))
+          ? const Icon(
+              Icons.person,
+              size: 42,
+              color: AppColors.primaryGreen,
+            )
+          : null,
+    );
+    if (!_isEditing) {
+      return Center(child: avatar);
+    }
+    return Center(
+      child: GestureDetector(
+        onTap: _pickProfileImage,
+        child: Stack(
+          children: <Widget>[
+            avatar,
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: const BoxDecoration(
+                  color: AppColors.primaryGreen,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.edit,
+                  color: AppColors.white,
+                  size: 16,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final firebaseUser = FirebaseAuth.instance.currentUser;
@@ -317,46 +414,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Center(
-                    child: GestureDetector(
-                      onTap: _pickProfileImage,
-                      child: Stack(
-                        children: <Widget>[
-                          CircleAvatar(
-                            radius: 44,
-                            backgroundColor: AppColors.primaryTint12,
-                            backgroundImage: _profileImageProvider(),
-                            child:
-                                (_pickedProfileImage == null &&
-                                    (_existingProfile?.profileImage.isEmpty ??
-                                        true))
-                                ? const Icon(
-                                    Icons.person,
-                                    size: 42,
-                                    color: AppColors.primaryGreen,
-                                  )
-                                : null,
-                          ),
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: const BoxDecoration(
-                                color: AppColors.primaryGreen,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.edit,
-                                color: AppColors.white,
-                                size: 16,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  _buildProfileAvatar(),
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -381,126 +439,336 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  AppTextField(
-                    controller: _displayNameController,
-                    labelText: AppText.t(context, 'ชื่อ-นามสกุล', 'Full name'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    readOnly: true,
-                    controller: _phoneController,
-                    decoration: InputDecoration(
-                      labelText: AppText.t(
-                        context,
-                        'เบอร์โทรศัพท์',
-                        'Phone number',
-                      ),
-                      border: AppFormWidgets.defaultInputBorder,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: AppText.t(
-                        context,
-                        'ประเภทฟาร์ม (เลือกได้หลายหมวด)',
-                        'Farm type (select all that apply)',
-                      ),
-                      alignLabelWithHint: true,
-                      border: AppFormWidgets.defaultInputBorder,
-                    ),
+                  Card(
+                    margin: EdgeInsets.zero,
                     child: Column(
                       children: <Widget>[
-                        for (final String category in listingMainCategories)
-                          CheckboxListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            value: _selectedFarmCategories.contains(category),
-                            onChanged: (bool? checked) {
-                              setState(() {
-                                if (checked == true) {
-                                  _selectedFarmCategories.add(category);
-                                } else {
-                                  _selectedFarmCategories.remove(category);
-                                }
-                              });
-                            },
-                            title: Text(
-                              categoryLabel(context, category),
-                              style: AppTextStyles.sectionBody,
-                            ),
-                            activeColor: AppColors.primaryGreen,
-                            checkColor: AppColors.white,
-                            controlAffinity: ListTileControlAffinity.leading,
+                        ListTile(
+                          leading: const Icon(
+                            Icons.storefront_outlined,
+                            color: AppColors.primaryGreen,
                           ),
+                          title: Text(
+                            AppText.t(
+                              context,
+                              'ตลาดของฉัน',
+                              'My Market',
+                            ),
+                          ),
+                          subtitle: Text(
+                            AppText.t(
+                              context,
+                              'ดูรายการที่ขาย/ซื้อ และข้อเสนอทั้งหมดในที่เดียว',
+                              'Manage your listings and offers in one place.',
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const MyMarketScreen(),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  RegionProvinceDistrictSelector(
-                    showRegionSelector: false,
-                    selectedRegion: null,
-                    selectedProvince: _selectedProvince,
-                    selectedAmphoe: _selectedAmphoe,
-                    requiredMark: '*',
-                    regionLabelText: AppText.t(context, 'ภูมิภาค', 'Region'),
-                    provinceLabelText: AppText.t(context, 'จังหวัด', 'Province'),
-                    districtLabelText: amphoeOptions.isEmpty
-                        ? AppText.t(
-                            context,
-                            'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
-                            'District (not available for this province)',
-                          )
-                        : AppText.t(context, 'อำเภอ', 'District'),
-                    allRegionsLabelText: AppText.t(
-                      context,
-                      'ทุกภูมิภาค',
-                      'All regions',
+                  const SizedBox(height: 14),
+                  if (_isEditing) ...<Widget>[
+                    AppTextField(
+                      controller: _displayNameController,
+                      labelText:
+                          AppText.t(context, 'ชื่อ-นามสกุล', 'Full name'),
                     ),
-                    allProvincesLabelText: AppText.t(
-                      context,
-                      'ทุกจังหวัด',
-                      'All provinces',
+                    const SizedBox(height: 12),
+                    TextField(
+                      readOnly: true,
+                      controller: _phoneController,
+                      decoration: InputDecoration(
+                        labelText: AppText.t(
+                          context,
+                          'เบอร์โทรศัพท์',
+                          'Phone number',
+                        ),
+                        border: AppFormWidgets.defaultInputBorder,
+                      ),
                     ),
-                    onRegionChanged: (_) {},
-                    onProvinceChanged: (String? value) {
-                      setState(() {
-                        _selectedProvince = value;
-                        _selectedAmphoe = null;
-                      });
-                    },
-                    onAmphoeChanged: (String? value) {
-                      setState(() => _selectedAmphoe = value);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  AppTextField(
-                    controller: _lineIdController,
-                    labelText: AppText.t(
-                      context,
-                      'LINE ID (ไม่บังคับ)',
-                      'LINE ID (optional)',
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: _isSaving ? null : _saveProfile,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primaryGreen,
-                      foregroundColor: AppColors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: _isSaving
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppColors.white,
+                    const SizedBox(height: 12),
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: AppText.t(
+                          context,
+                          'ประเภทฟาร์ม (เลือกได้หลายหมวด)',
+                          'Farm type (select all that apply)',
+                        ),
+                        alignLabelWithHint: true,
+                        border: AppFormWidgets.defaultInputBorder,
+                      ),
+                      child: Column(
+                        children: <Widget>[
+                          for (final String category in listingMainCategories)
+                            CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: _selectedFarmCategories.contains(category),
+                              onChanged: (bool? checked) {
+                                setState(() {
+                                  if (checked == true) {
+                                    _selectedFarmCategories.add(category);
+                                  } else {
+                                    _selectedFarmCategories.remove(category);
+                                  }
+                                });
+                              },
+                              title: Text(
+                                categoryLabel(context, category),
+                                style: AppTextStyles.sectionBody,
+                              ),
+                              activeColor: AppColors.primaryGreen,
+                              checkColor: AppColors.white,
+                              controlAffinity: ListTileControlAffinity.leading,
                             ),
-                          )
-                        : Text(AppText.t(context, 'บันทึก', 'Save')),
-                  ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    RegionProvinceDistrictSelector(
+                      showRegionSelector: false,
+                      selectedRegion: null,
+                      selectedProvince: _selectedProvince,
+                      selectedAmphoe: _selectedAmphoe,
+                      requiredMark: '*',
+                      regionLabelText:
+                          AppText.t(context, 'ภูมิภาค', 'Region'),
+                      provinceLabelText:
+                          AppText.t(context, 'จังหวัด', 'Province'),
+                      districtLabelText: amphoeOptions.isEmpty
+                          ? AppText.t(
+                              context,
+                              'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
+                              'District (not available for this province)',
+                            )
+                          : AppText.t(context, 'อำเภอ', 'District'),
+                      allRegionsLabelText: AppText.t(
+                        context,
+                        'ทุกภูมิภาค',
+                        'All regions',
+                      ),
+                      allProvincesLabelText: AppText.t(
+                        context,
+                        'ทุกจังหวัด',
+                        'All provinces',
+                      ),
+                      onRegionChanged: (_) {},
+                      onProvinceChanged: (String? value) {
+                        setState(() {
+                          _selectedProvince = value;
+                          _selectedAmphoe = null;
+                        });
+                      },
+                      onAmphoeChanged: (String? value) {
+                        setState(() => _selectedAmphoe = value);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    AppTextField(
+                      controller: _lineIdController,
+                      labelText: AppText.t(
+                        context,
+                        'LINE ID (ไม่บังคับ)',
+                        'LINE ID (optional)',
+                      ),
+                    ),
+                  ] else ...<Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            AppText.t(context, 'รหัสผู้ใช้ (UID)', 'User ID (UID)'),
+                            style: AppTextStyles.profileLabel.copyWith(
+                              fontSize: 12,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: SelectableText(
+                                    firebaseUser.uid,
+                                    style: AppTextStyles.profileValue.copyWith(
+                                      fontSize: 10.5,
+                                      fontFamily: 'monospace',
+                                      height: 1.2,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: AppText.t(context, 'คัดลอก', 'Copy'),
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: firebaseUser.uid),
+                                  );
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        AppText.t(
+                                          context,
+                                          'คัดลอก UID แล้ว',
+                                          'UID copied.',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  Icons.copy_outlined,
+                                  size: 18,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    _profileLabeledValue(
+                      AppText.t(context, 'ชื่อ-นามสกุล', 'Full name'),
+                      _displayNameController.text.trim(),
+                    ),
+                    _profileLabeledValue(
+                      AppText.t(context, 'เบอร์โทรศัพท์', 'Phone number'),
+                      _phoneController.text.trim(),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            AppText.t(
+                              context,
+                              'ประเภทฟาร์ม',
+                              'Farm type',
+                            ),
+                            style: AppTextStyles.profileLabel,
+                          ),
+                          const SizedBox(height: 8),
+                          if (_orderedSelectedFarmCategories().isEmpty)
+                            Text('—', style: AppTextStyles.profileValue)
+                          else
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                for (final String category
+                                    in _orderedSelectedFarmCategories())
+                                  Chip(
+                                    label: Text(
+                                      categoryLabel(context, category),
+                                      style: AppTextStyles.sectionBody
+                                          .copyWith(fontSize: 13),
+                                    ),
+                                    backgroundColor: AppColors.primaryTint08,
+                                    side: BorderSide.none,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+                    _profileLabeledValue(
+                      AppText.t(context, 'จังหวัด', 'Province'),
+                      provinceLabel(context, _selectedProvince ?? ''),
+                    ),
+                    _profileLabeledValue(
+                      amphoeOptions.isEmpty
+                          ? AppText.t(
+                              context,
+                              'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
+                              'District (not available for this province)',
+                            )
+                          : AppText.t(context, 'อำเภอ', 'District'),
+                      amphoeLabel(
+                        context,
+                        _selectedAmphoe ?? '',
+                        province: _selectedProvince,
+                      ),
+                    ),
+                    _profileLabeledValue(
+                      AppText.t(
+                        context,
+                        'LINE ID (ไม่บังคับ)',
+                        'LINE ID (optional)',
+                      ),
+                      _lineIdController.text.trim(),
+                    ),
+                    OutlinedButton(
+                      onPressed: _beginEditing,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryGreen,
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      child: Text(
+                        AppText.t(context, 'แก้ไขโปรไฟล์', 'Edit profile'),
+                      ),
+                    ),
+                  ],
+                  if (_isEditing) ...<Widget>[
+                    const SizedBox(height: 18),
+                    if (_existingProfile != null)
+                      OutlinedButton(
+                        onPressed: _isSaving ? null : _cancelEditing,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primaryGreen,
+                          side: const BorderSide(color: AppColors.primaryGreen),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: Text(
+                          AppText.t(context, 'ยกเลิก', 'Cancel'),
+                        ),
+                      ),
+                    if (_existingProfile != null) const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: _isSaving ? null : _saveProfile,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primaryGreen,
+                        foregroundColor: AppColors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      child: _isSaving
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.white,
+                              ),
+                            )
+                          : Text(
+                              AppText.t(
+                                context,
+                                'บันทึกโปรไฟล์',
+                                'Save profile',
+                              ),
+                            ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: _confirmSignOut,
@@ -509,6 +777,65 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.primaryGreen,
                       side: const BorderSide(color: AppColors.primaryGreen),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: Column(
+                      children: <Widget>[
+                        ListTile(
+                          leading: const Icon(
+                            Icons.help_outline,
+                            color: AppColors.primaryGreen,
+                          ),
+                          title: Text(
+                            AppText.t(
+                              context,
+                              'ช่วยเหลือและสนับสนุน',
+                              'Help & support',
+                            ),
+                          ),
+                          subtitle: Text(
+                            AppText.t(
+                              context,
+                              'ขอบคุณที่ติดต่อเรา ทีมงานจะตอบกลับโดยเร็วที่สุด',
+                              'Thanks for reaching out — we’ll get back to you soon.',
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const SupportTicketsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        if (_isSupportAdmin)
+                          ListTile(
+                            leading: const Icon(
+                              Icons.admin_panel_settings_outlined,
+                              color: AppColors.primaryGreen,
+                            ),
+                            title: Text(
+                              AppText.t(
+                                context,
+                                'แอดมิน: กล่องข้อความสนับสนุน',
+                                'Admin: support inbox',
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      const AdminSupportInboxScreen(),
+                                ),
+                              );
+                            },
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 8),

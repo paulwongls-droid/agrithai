@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AgriThai</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; max-width: 420px; margin-inline: auto; }
+    h1 { font-size: 1.25rem; color: #2E7D32; }
+    p { color: #444; line-height: 1.45; }
+    a.button {
+      display: inline-block; margin-top: 12px; padding: 12px 20px;
+      background: #2E7D32; color: #fff; text-decoration: none; border-radius: 8px; font-weight: 600;
+    }
+    a.secondary { color: #2E7D32; display: block; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>AgriThai</h1>
+  <p id="msg">Opening the app…</p>
+  <p>
+    <a class="button" id="openApp" href="#">Open in AgriThai app</a>
+  </p>
+  <p>
+    <a class="secondary" id="playStore" href="https://play.google.com/store/apps/details?id=com.agri.thai.agrithai" target="_blank" rel="noopener">Get AgriThai on Google Play</a>
+  </p>
+  <script>
+    (function () {
+      var path = window.location.pathname || '';
+      var m = path.match(/\/l\/([^/]+)/);
+      var id = m ? decodeURIComponent(m[1]) : '';
+      if (!id && window.location.search) {
+        var q = new URLSearchParams(window.location.search);
+        id = q.get('id') || '';
+      }
+      var msg = document.getElementById('msg');
+      var openBtn = document.getElementById('openApp');
+      if (!id) {
+        msg.textContent = 'Missing listing link.';
+        openBtn.style.display = 'none';
+        return;
+      }
+      var enc = encodeURIComponent(id);
+      var custom = 'agrithai://open-listing?id=' + enc;
+      var intent =
+        'intent://open-listing?id=' + enc +
+        '#Intent;scheme=agrithai;package=com.agri.thai.agrithai;end';
+      openBtn.href = intent;
+      msg.textContent = 'If the app does not open, tap the button below.';
+      function tryOpen() {
+        window.location.href = intent;
+      }
+      openBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        tryOpen();
+      });
+      setTimeout(tryOpen, 300);
+    })();
+  </script>
+</body>
+</html>

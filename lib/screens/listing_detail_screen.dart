@@ -1,19 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:carousel_slider/carousel_slider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/app_colors.dart';
+import '../constants/category_visuals.dart';
 import '../constants/listing_categories.dart';
-import '../constants/thai_provinces.dart';
 import '../l10n/app_text.dart';
 import '../models/listing_model.dart';
+import '../models/offer_model.dart';
+import '../services/conversation_service.dart';
+import '../services/listing_like_service.dart';
 import '../services/listing_service.dart';
+import '../services/offer_seller_actions.dart';
+import '../services/offer_create_result.dart';
+import '../services/offer_service.dart';
+import '../services/transaction_service.dart';
+import 'create_listing_screen.dart';
+import 'conversation_thread_screen.dart';
+import 'transaction_detail_screen.dart';
+import '../widgets/category_icon.dart';
 import '../widgets/agrithai_brand.dart';
 import '../widgets/language_menu_button.dart';
 import '../widgets/localized_location_widgets.dart';
+import '../utils/listing_price_display.dart';
+import '../utils/listing_share.dart';
 
 class ListingDetailScreen extends StatefulWidget {
   const ListingDetailScreen({super.key, required this.listingId});
@@ -26,11 +39,19 @@ class ListingDetailScreen extends StatefulWidget {
 
 class _ListingDetailScreenState extends State<ListingDetailScreen> {
   final ListingService _listingService = ListingService();
+  final ListingLikeService _likeService = ListingLikeService();
+  final OfferService _offerService = OfferService();
+  final OfferSellerActions _offerSellerActions = OfferSellerActions();
+  final ConversationService _conversationService = ConversationService();
+  final TransactionService _transactionService = TransactionService();
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   /// Carousel page for dots only — must not call [setState] here: parent
   /// rebuild runs [CarouselSlider.didUpdateWidget], which recreates [PageController]
   /// and breaks horizontal swipes.
   final ValueNotifier<int> _carouselImageIndex = ValueNotifier<int>(0);
+  final TextEditingController _offerComposer = TextEditingController();
+  bool _submittingOffer = false;
+  bool _respondingOffer = false;
 
   @override
   void initState() {
@@ -49,6 +70,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
   @override
   void dispose() {
     _carouselImageIndex.dispose();
+    _offerComposer.dispose();
     super.dispose();
   }
 
@@ -56,29 +78,6 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     if (dateTime == null) return '-';
     final String locale = AppText.isThai(context) ? 'th' : 'en';
     return DateFormat('d MMM yyyy', locale).format(dateTime);
-  }
-
-  IconData _categoryIcon(String category) {
-    switch (category) {
-      case 'สัตว์เลี้ยงและปศุสัตว์':
-      case 'ปศุสัตว์':
-        return Icons.pets_outlined;
-      case 'ปลาและสัตว์น้ำ':
-        return Icons.waves_outlined;
-      case 'พืชผักและผลไม้':
-      case 'พืชผล':
-        return Icons.eco_outlined;
-      case 'เครื่องจักรกลการเกษตร':
-      case 'เครื่องจักร':
-        return Icons.agriculture_outlined;
-      case 'ปุ๋ย อาหารสัตว์ และเมล็ดพันธุ์':
-      case 'ปัจจัยการผลิต':
-        return Icons.inventory_2_outlined;
-      case 'ที่ดินและบริการ':
-        return Icons.landscape_outlined;
-      default:
-        return Icons.category_outlined;
-    }
   }
 
   bool _isExpired(ListingModel listing) {
@@ -175,15 +174,59 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     );
   }
 
+  Widget _likeActionButton(ListingModel listing) {
+    final User? authUser = FirebaseAuth.instance.currentUser;
+    if (authUser == null) {
+      return IconButton(
+        icon: const Icon(Icons.favorite_border),
+        tooltip: AppText.t(context, 'ถูกใจ', 'Like'),
+        onPressed: () {
+          _showSnack(
+            AppText.t(
+              context,
+              'กรุณาเข้าสู่ระบบเพื่อบันทึกรายการโปรด',
+              'Please sign in to save favourites.',
+            ),
+          );
+        },
+      );
+    }
+    return StreamBuilder<bool>(
+      stream: _likeService.watchLiked(
+        userId: authUser.uid,
+        listingId: listing.listingId,
+      ),
+      builder: (_, AsyncSnapshot<bool> snapshot) {
+        final bool liked = snapshot.data ?? false;
+        return IconButton(
+          icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
+          color: liked ? AppColors.danger : AppColors.white,
+          tooltip: AppText.t(context, 'ถูกใจ', 'Like'),
+          onPressed: () async {
+            try {
+              await _likeService.setLiked(
+                userId: authUser.uid,
+                listingId: listing.listingId,
+                liked: !liked,
+              );
+            } catch (_) {
+              if (!mounted) return;
+              _showSnack(
+                AppText.t(
+                  context,
+                  'ไม่สามารถอัปเดตได้ กรุณาลองใหม่',
+                  'Could not update like. Please try again.',
+                ),
+              );
+            }
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _shareListing(ListingModel listing) async {
-    final String message =
-        'AgriThai: ${listing.title}\n'
-        '${AppText.t(context, 'ราคา', 'Price')} ฿${listing.price.toStringAsFixed(0)} · ${priceUnitLabel(context, listing.priceUnit)}\n'
-        '${AppText.t(context, 'จำนวน', 'Quantity')} ${listing.quantity} ${quantityUnitLabel(context, listing.quantityUnit)}\n'
-        '${AppText.t(context, 'พื้นที่', 'Location')} ${provinceLabel(context, listing.province)} ${amphoeLabel(context, listing.amphoe, province: listing.province)}\n'
-        '${AppText.t(context, 'ผู้ขาย', 'Seller')} ${listing.sellerName}\n'
-        '${AppText.t(context, 'รหัสประกาศ', 'Listing ID')} ${listing.listingId}';
-    await SharePlus.instance.share(ShareParams(text: message));
+    await ListingShare.shareListing(context, listing);
   }
 
   void _showSnack(String message) {
@@ -191,6 +234,802 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool _listingOpenForOffers(ListingModel listing) {
+    if (listing.status == 'sold' || listing.status == 'inactive') return false;
+    if (_isExpired(listing)) return false;
+    return true;
+  }
+
+  Future<void> _openInAppChat({
+    required ListingModel listing,
+    required String buyerId,
+    required String sellerId,
+  }) async {
+    try {
+      final convo = await _conversationService.getOrCreateConversation(
+        listingId: listing.listingId,
+        buyerId: buyerId,
+        sellerId: sellerId,
+      );
+      if (!mounted) return;
+      if (convo == null) {
+        _showSnack(AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'));
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ConversationThreadScreen(
+            conversationId: convo.conversationId,
+            title: AppText.t(context, 'แชท', 'Chat'),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'));
+    }
+  }
+
+  Future<void> _submitOffer({
+    required ListingModel listing,
+    required User user,
+  }) async {
+    if (_submittingOffer) return;
+    if (!_listingOpenForOffers(listing)) {
+      _showSnack(
+        AppText.t(
+          context,
+          'ประกาศนี้ไม่รับข้อเสนอใหม่',
+          'This listing is not accepting new offers.',
+        ),
+      );
+      return;
+    }
+    final String raw = _offerComposer.text.trim().replaceAll(',', '');
+    final double? amount = double.tryParse(raw);
+    if (amount == null || amount <= 0) {
+      _showSnack(AppText.t(context, 'กรุณากรอกราคาที่ถูกต้อง', 'Enter a valid price.'));
+      return;
+    }
+    if (isNegotiablePriceUnit(listing.priceUnit) && listing.price > 0) {
+      final double floor =
+          listing.price * negotiableMinimumOfferFraction;
+      if (amount < floor - 1e-9) {
+        _showSnack(
+          AppText.t(
+            context,
+            'ข้อเสนอต้องไม่ต่ำกว่า ${(negotiableMinimumOfferFraction * 100).toStringAsFixed(0)}% ของราคาอ้างอิง (ขั้นต่ำ ฿${floor.toStringAsFixed(0)})',
+            'Offers must be at least ${(negotiableMinimumOfferFraction * 100).toStringAsFixed(0)}% of the list price (minimum ฿${floor.toStringAsFixed(0)}).',
+          ),
+        );
+        return;
+      }
+    }
+    setState(() => _submittingOffer = true);
+    try {
+      final convo = await _conversationService.getOrCreateConversation(
+        listingId: listing.listingId,
+        buyerId: user.uid,
+        sellerId: listing.sellerId,
+      );
+      final OfferCreateResult result = await _offerService.createOffer(
+        listingId: listing.listingId,
+        buyerId: user.uid,
+        sellerId: listing.sellerId,
+        amount: amount,
+        conversationId: convo?.conversationId ?? '',
+      );
+      if (!mounted) return;
+      if (result.isSuccess) {
+        _showSnack(AppText.t(context, 'ส่งข้อเสนอแล้ว', 'Offer sent.'));
+        _offerComposer.clear();
+      } else {
+        final OfferCreateFailureKind? k = result.failureKind;
+        if (k == OfferCreateFailureKind.permissionDenied) {
+          final String? d = result.detail?.trim();
+          _showSnack(
+            AppText.t(
+              context,
+              d != null && d.isNotEmpty
+                  ? 'บันทึกข้อเสนอไม่ได้: $d'
+                  : 'บันทึกข้อเสนอไม่ได้ (Firestore ปฏิเสธ) ให้เผยแพร่กฎล่าสุดและลองใหม่',
+              d != null && d.isNotEmpty
+                  ? 'Could not save offer: $d'
+                  : 'Firestore refused this save. Deploy the latest firestore.rules and try again.',
+            ),
+          );
+        } else if (k == OfferCreateFailureKind.unavailable) {
+          _showSnack(
+            AppText.t(
+              context,
+              'เครือข่ายไม่เสถียร กรุณาลองใหม่',
+              'Network issue. Please try again.',
+            ),
+          );
+        } else if (k == OfferCreateFailureKind.blockedActiveOffer) {
+          _showSnack(
+            AppText.t(
+              context,
+              'ส่งข้อเสนอไม่ได้ (ยังมีข้อเสนอที่รออยู่สำหรับประกาศนี้ หรือข้อเสนอถูกรับแล้ว)',
+              'Could not send a new offer on this listing: your account already has a pending or accepted offer here. Cancel the pending offer or check Offers you sent.',
+            ),
+          );
+        } else {
+          _showSnack(
+            AppText.t(
+              context,
+              'ส่งข้อเสนอไม่สำเร็จ กรุณาลองใหม่',
+              'Could not send offer. Please try again.',
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ส่งข้อเสนอไม่สำเร็จ', 'Could not send offer.'));
+    } finally {
+      if (mounted) setState(() => _submittingOffer = false);
+    }
+  }
+
+  Future<void> _sellerAcceptOffer({
+    required ListingModel listing,
+    required OfferModel offer,
+  }) async {
+    if (_respondingOffer) return;
+    setState(() => _respondingOffer = true);
+    try {
+      final String? err = await _offerSellerActions.acceptOffer(
+        listing: listing,
+        offer: offer,
+      );
+      if (!mounted) return;
+      if (err == 'stale') {
+        _showSnack(
+          AppText.t(
+            context,
+            'ข้อเสนอนี้หมดอายุแล้ว',
+            'This offer has expired.',
+          ),
+        );
+      } else if (err == 'tx_failed') {
+        _showSnack(AppText.t(context, 'ยืนยันไม่สำเร็จ', 'Could not accept.'));
+      } else {
+        _showSnack(AppText.t(context, 'รับข้อเสนอแล้ว', 'Offer accepted.'));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ยืนยันไม่สำเร็จ', 'Could not accept.'));
+    } finally {
+      if (mounted) setState(() => _respondingOffer = false);
+    }
+  }
+
+  Future<void> _sellerDeclineOffer({
+    required ListingModel listing,
+    required OfferModel offer,
+  }) async {
+    if (_respondingOffer) return;
+    setState(() => _respondingOffer = true);
+    try {
+      final String? err = await _offerSellerActions.declineOffer(
+        listing: listing,
+        offer: offer,
+      );
+      if (!mounted) return;
+      if (err == 'stale') {
+        _showSnack(
+          AppText.t(
+            context,
+            'ข้อเสนอนี้หมดอายุแล้ว',
+            'This offer has expired.',
+          ),
+        );
+      } else {
+        _showSnack(AppText.t(context, 'ปฏิเสธข้อเสนอแล้ว', 'Offer declined.'));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ทำรายการไม่สำเร็จ', 'Action failed.'));
+    } finally {
+      if (mounted) setState(() => _respondingOffer = false);
+    }
+  }
+
+  Future<void> _sellerMarkAsSold(ListingModel listing) async {
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+      _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
+      return;
+    }
+    if (listing.status == 'sold') {
+      _showSnack(AppText.t(context, 'ประกาศนี้ขายแล้ว', 'Already sold.'));
+      return;
+    }
+    if (_respondingOffer) return;
+    setState(() => _respondingOffer = true);
+    try {
+      final bool? ok = await _listingService.updateListing(
+        listing.copyWith(status: 'sold', soldAt: DateTime.now()),
+      );
+      if (ok == true) {
+        try {
+          final existing = await _transactionService.fetchMyTransactionForListing(
+            listingId: listing.listingId,
+            userId: listing.sellerId,
+          );
+          if (existing == null) {
+            await _transactionService.createManualSaleTransaction(
+              listingId: listing.listingId,
+              sellerId: listing.sellerId,
+              agreedAmount: listing.price,
+            );
+          }
+        } catch (_) {}
+        if (!mounted) return;
+        _showSnack(AppText.t(context, 'บันทึกเป็นขายแล้ว', 'Marked as sold.'));
+      } else {
+        if (!mounted) return;
+        _showSnack(
+          AppText.t(context, 'เปลี่ยนสถานะไม่สำเร็จ', 'Failed to update status.'),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ทำรายการไม่สำเร็จ', 'Action failed.'));
+    } finally {
+      if (mounted) setState(() => _respondingOffer = false);
+    }
+  }
+
+  Future<void> _sellerDeleteListing(ListingModel listing) async {
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+      _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
+      return;
+    }
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppText.t(ctx, 'ลบประกาศ', 'Remove Listing')),
+        content: Text(
+          AppText.t(
+            ctx,
+            'ต้องการลบ "${listing.title}" ใช่หรือไม่?',
+            'Remove "${listing.title}"?',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppText.t(ctx, 'ยกเลิก', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: AppColors.white,
+            ),
+            child: Text(AppText.t(ctx, 'ลบ', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final bool? ok = await _listingService.deleteListing(listing.listingId);
+      if (!mounted) return;
+      if (ok == true) {
+        _showSnack(AppText.t(context, 'ลบประกาศแล้ว', 'Listing deleted.'));
+        Navigator.of(context).pop();
+      } else {
+        _showSnack(AppText.t(context, 'ลบประกาศไม่สำเร็จ', 'Failed to delete.'));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ลบประกาศไม่สำเร็จ', 'Failed to delete.'));
+    }
+  }
+
+  void _sellerEditListing(ListingModel listing) {
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+      _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const CreateListingScreen(),
+        settings: RouteSettings(
+          arguments: <String, dynamic>{'listing': listing},
+        ),
+      ),
+    );
+  }
+
+  Future<void> _buyerCancelOffer({
+    required ListingModel listing,
+    required OfferModel offer,
+  }) async {
+    if (_respondingOffer) return;
+    setState(() => _respondingOffer = true);
+    try {
+      await _offerService.buyerCancel(
+        listingId: listing.listingId,
+        offerId: offer.offerId,
+      );
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ยกเลิกข้อเสนอแล้ว', 'Offer cancelled.'));
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(AppText.t(context, 'ยกเลิกไม่สำเร็จ', 'Could not cancel offer.'));
+    } finally {
+      if (mounted) setState(() => _respondingOffer = false);
+    }
+  }
+
+  String _buyerOfferStatusLabel(OfferModel offer) {
+    if (offer.displayAsExpired) {
+      return AppText.t(context, 'หมดอายุ', 'Expired');
+    }
+    return switch (offer.status) {
+      'pending' => AppText.t(context, 'รอตอบรับ', 'Pending'),
+      'accepted' => AppText.t(context, 'ยอมรับแล้ว', 'Accepted'),
+      'declined' => AppText.t(context, 'ปฏิเสธ', 'Declined'),
+      'cancelled' => AppText.t(context, 'ยกเลิก', 'Cancelled'),
+      'expired' => AppText.t(context, 'หมดอายุ', 'Expired'),
+      _ => offer.status,
+    };
+  }
+
+  String _sellerOfferStatusLabel(OfferModel offer) {
+    if (offer.displayAsExpired) {
+      return AppText.t(context, 'หมดอายุ', 'Expired');
+    }
+    return switch (offer.status) {
+      'pending' => AppText.t(context, 'รอตอบรับ', 'Pending'),
+      'accepted' => AppText.t(context, 'ยอมรับแล้ว', 'Accepted'),
+      'declined' => AppText.t(context, 'ปฏิเสธ', 'Declined'),
+      'cancelled' => AppText.t(context, 'ยกเลิก', 'Cancelled'),
+      'expired' => AppText.t(context, 'หมดอายุ', 'Expired'),
+      _ => offer.status,
+    };
+  }
+
+  Widget _offerSection(ListingModel listing) {
+    final User? user = FirebaseAuth.instance.currentUser;
+    final bool isSeller = user != null && user.uid == listing.sellerId;
+    final bool negotiable = isNegotiablePriceUnit(listing.priceUnit);
+    if (!negotiable) return const SizedBox.shrink();
+
+    if (user == null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.primaryTint06,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          AppText.t(
+            context,
+            'เข้าสู่ระบบเพื่อเสนอราคาและแชทในแอป',
+            'Sign in to make an offer and chat in-app.',
+          ),
+        ),
+      );
+    }
+
+    if (!isSeller) {
+      if (!_listingOpenForOffers(listing)) {
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.primaryTint06,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            AppText.t(
+              context,
+              'ประกาศนี้ไม่รับข้อเสนอใหม่',
+              'This listing is not accepting new offers.',
+            ),
+          ),
+        );
+      }
+      return StreamBuilder<OfferModel?>(
+        stream: _offerService.watchMyLatestOffer(
+          listingId: listing.listingId,
+          buyerId: user.uid,
+        ),
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.primaryTint06,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                AppText.t(
+                  context,
+                  'โหลดข้อเสนอของคุณไม่สำเร็จ กรุณาลองใหม่',
+                  'Could not load your offer for this listing. Please try again.',
+                ),
+              ),
+            );
+          }
+          final OfferModel? offer = snap.data;
+          final bool showComposer =
+              offer == null || !offer.blocksBuyerNewOffer;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryTint06,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (showComposer)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          Expanded(
+                            child: TextField(
+                              controller: _offerComposer,
+                              keyboardType: TextInputType.number,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                height: 1.2,
+                              ),
+                              decoration: InputDecoration(
+                                prefixText: '฿ ',
+                                prefixStyle: TextStyle(
+                                  fontSize: 15,
+                                  color: Colors.grey.shade800,
+                                ),
+                                hintText: AppText.t(
+                                  context,
+                                  'เสนอราคา — ขั้นต่ำ 80% ของราคาประกาศ (ลดได้ ≤20%)',
+                                  'Offer amount — min 80% of list (max 20% off)',
+                                ),
+                                hintStyle: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.15,
+                                  color: Colors.grey.shade600,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                                hintMaxLines: 1,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _submittingOffer
+                                ? null
+                                : () => _submitOffer(listing: listing, user: user),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.primaryGreen,
+                              foregroundColor: AppColors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              minimumSize: const Size(0, 40),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: _submittingOffer
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppColors.white,
+                                    ),
+                                  )
+                                : Text(AppText.t(context, 'ส่ง', 'Send')),
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        AppText.t(
+                          context,
+                          'คุณมีข้อเสนอที่ยังใช้ได้สำหรับประกาศนี้ — รอผู้ขายตอบรับหรือกดยกเลิกด้านล่าง',
+                          'You already have an active offer on this listing. Wait for the seller or cancel below.',
+                        ),
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.25,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => _openInAppChat(
+                        listing: listing,
+                        buyerId: user.uid,
+                        sellerId: listing.sellerId,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryGreen,
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                      ),
+                      icon: const Icon(Icons.lock_outline),
+                      label: Text(
+                        AppText.t(
+                          context,
+                          'แชทในแอป (ปลอดภัย)',
+                          'Chat in-app (secure)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (offer != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  AppText.t(
+                    context,
+                    'ข้อเสนอของคุณ: ฿${offer.amount.toStringAsFixed(0)} · ${_buyerOfferStatusLabel(offer)}',
+                    'Your offer: ฿${offer.amount.toStringAsFixed(0)} · ${_buyerOfferStatusLabel(offer)}',
+                  ),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (offer.status == 'pending') ...<Widget>[
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: _respondingOffer
+                        ? null
+                        : () => _buyerCancelOffer(listing: listing, offer: offer),
+                    icon: const Icon(Icons.close, size: 18),
+                    label: Text(AppText.t(context, 'ยกเลิกข้อเสนอ', 'Cancel offer')),
+                  ),
+                ],
+              ],
+            ],
+          );
+        },
+      );
+    }
+
+    // Seller view: list incoming offers
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primaryTint06,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  AppText.t(context, 'ข้อเสนอจากผู้ซื้อ', 'Buyer offers'),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (listing.status != 'sold')
+                OutlinedButton(
+                  onPressed: _respondingOffer ? null : () => _sellerMarkAsSold(listing),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.orange.shade800,
+                    side: BorderSide(color: Colors.orange.shade200),
+                  ),
+                  child: Text(AppText.t(context, 'ขายแล้ว', 'Mark sold')),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          StreamBuilder<List<OfferModel>>(
+            stream: _offerService.watchOffers(
+              listingId: listing.listingId,
+              sellerId: listing.sellerId,
+            ),
+            builder: (context, snap) {
+              if (snap.hasError) {
+                return Text(
+                  AppText.t(
+                    context,
+                    'โหลดข้อเสนอไม่สำเร็จ กรุณาลองใหม่',
+                    'Could not load offers. Please try again.',
+                  ),
+                );
+              }
+              final List<OfferModel> offers = snap.data ?? const <OfferModel>[];
+              if (offers.isEmpty) {
+                return Text(
+                  AppText.t(
+                    context,
+                    'ยังไม่มีข้อเสนอ',
+                    'No offers yet.',
+                  ),
+                );
+              }
+              final List<OfferModel> deduped =
+                  OfferModel.dedupeByBuyer(offers).take(24).toList();
+              return Column(
+                children: deduped.map((OfferModel offer) {
+                  final String statusLabel = _sellerOfferStatusLabel(offer);
+                  final bool canRespond =
+                      listing.status != 'sold' && offer.sellerCanRespond;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '฿${offer.amount.toStringAsFixed(0)} · $statusLabel',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          AppText.t(
+                            context,
+                            'ผู้ซื้อ: ${offer.buyerId}',
+                            'Buyer: ${offer.buyerId}',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            OutlinedButton.icon(
+                              onPressed: () => _openInAppChat(
+                                listing: listing,
+                                buyerId: offer.buyerId,
+                                sellerId: listing.sellerId,
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.primaryGreen,
+                                side: const BorderSide(
+                                  color: AppColors.primaryGreen,
+                                ),
+                              ),
+                              icon: const Icon(Icons.lock_outline),
+                              label: Text(
+                                AppText.t(context, 'แชท', 'Chat'),
+                              ),
+                            ),
+                            if (canRespond)
+                              FilledButton(
+                                onPressed: _respondingOffer
+                                    ? null
+                                    : () => _sellerAcceptOffer(
+                                          listing: listing,
+                                          offer: offer,
+                                        ),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: AppColors.primaryGreen,
+                                  foregroundColor: AppColors.white,
+                                ),
+                                child: Text(
+                                  AppText.t(context, 'รับ', 'Accept'),
+                                ),
+                              ),
+                            if (canRespond)
+                              OutlinedButton(
+                                onPressed: _respondingOffer
+                                    ? null
+                                    : () => _sellerDeclineOffer(
+                                          listing: listing,
+                                          offer: offer,
+                                        ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.red.shade700,
+                                  side: BorderSide(color: Colors.red.shade300),
+                                ),
+                                child: Text(
+                                  AppText.t(context, 'ปฏิเสธ', 'Decline'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(growable: false),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _transactionSection(ListingModel listing) {
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) return const SizedBox.shrink();
+    return FutureBuilder(
+      future: _transactionService.fetchMyTransactionForListing(
+        listingId: listing.listingId,
+        userId: user.uid,
+      ),
+      builder: (context, snap) {
+        final tx = snap.data;
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const SizedBox.shrink();
+        }
+        if (tx == null) return const SizedBox.shrink();
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.orange.shade50,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                AppText.t(context, 'มีการตกลงซื้อขายแล้ว', 'Agreement found'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                AppText.t(
+                  context,
+                  'ราคาที่ตกลง: ฿${tx.agreedAmount.toStringAsFixed(0)}',
+                  'Agreed: ฿${tx.agreedAmount.toStringAsFixed(0)}',
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TransactionDetailScreen(
+                        transactionId: tx.transactionId,
+                      ),
+                    ),
+                  );
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primaryGreen,
+                  foregroundColor: AppColors.white,
+                ),
+                icon: const Icon(Icons.verified_outlined),
+                label: Text(
+                  AppText.t(context, 'ดูรายการ/ให้คะแนน', 'View / Rate'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Stream<DocumentSnapshot<Map<String, dynamic>>> _sellerDocStream(
@@ -269,6 +1108,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
         final bool hasImages = listing.images.isNotEmpty;
         final Color statusColor = _statusColor(listing);
+        final User? currentUser = FirebaseAuth.instance.currentUser;
+        final bool isSeller = currentUser != null &&
+            currentUser.uid.trim() == listing.sellerId.trim();
 
         return Scaffold(
           appBar: AppBar(
@@ -282,6 +1124,53 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                 padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: LanguageMenuButton(iconColor: AppColors.white),
               ),
+              if (isSeller)
+                PopupMenuButton<String>(
+                  tooltip: AppText.t(context, 'จัดการประกาศ', 'Manage listing'),
+                  icon: const Icon(Icons.more_vert),
+                  onSelected: (value) async {
+                    if (value == 'edit') {
+                      _sellerEditListing(listing);
+                      return;
+                    }
+                    if (value == 'sold') {
+                      await _sellerMarkAsSold(listing);
+                      return;
+                    }
+                    if (value == 'delete') {
+                      await _sellerDeleteListing(listing);
+                      return;
+                    }
+                  },
+                  itemBuilder: (ctx) {
+                    return <PopupMenuEntry<String>>[
+                      PopupMenuItem<String>(
+                        value: 'edit',
+                        child: Text(AppText.t(ctx, 'แก้ไขประกาศ', 'Edit listing')),
+                      ),
+                      if (listing.status != 'sold')
+                        PopupMenuItem<String>(
+                          value: 'sold',
+                          child: Text(
+                            AppText.t(
+                              ctx,
+                              'ทำเครื่องหมายว่าขายแล้ว',
+                              'Mark as sold',
+                            ),
+                          ),
+                        ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Text(
+                          AppText.t(ctx, 'ลบประกาศ', 'Remove listing'),
+                          style: TextStyle(color: Colors.red.shade700),
+                        ),
+                      ),
+                    ];
+                  },
+                ),
+              _likeActionButton(listing),
               IconButton(
                 icon: const Icon(Icons.share_outlined),
                 tooltip: AppText.t(context, 'แชร์ประกาศ', 'Share Listing'),
@@ -388,42 +1277,49 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                         spacing: 8,
                         runSpacing: 8,
                         children: <Widget>[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.primaryTint12,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  _categoryIcon(listing.category),
-                                  size: 16,
-                                  color: AppColors.primaryGreen,
+                          Builder(
+                            builder: (BuildContext context) {
+                              final Color catAccent = listingCategoryAccent(
+                                listing.category,
+                              );
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  listing.category.isEmpty
-                                      ? AppText.t(
-                                          context,
-                                          'ไม่ระบุหมวดหมู่',
-                                          'Uncategorized',
-                                        )
-                                      : categoryLabel(
-                                          context,
-                                          listing.category,
-                                        ),
-                                  style: const TextStyle(
-                                    color: AppColors.primaryGreen,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                decoration: BoxDecoration(
+                                  color: catAccent.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
-                              ],
-                            ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    CategoryIcon(
+                                      categoryKey: listing.category,
+                                      size: 16,
+                                      color: catAccent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      listing.category.isEmpty
+                                          ? AppText.t(
+                                              context,
+                                              'ไม่ระบุหมวดหมู่',
+                                              'Uncategorized',
+                                            )
+                                          : categoryLabel(
+                                              context,
+                                              listing.category,
+                                            ),
+                                      style: TextStyle(
+                                        color: catAccent,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                           if (listing.subCategory.isNotEmpty)
                             Container(
@@ -468,7 +1364,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '฿${listing.price.toStringAsFixed(0)} · ${priceUnitLabel(context, listing.priceUnit)}',
+                        listingPriceDisplaySubtitle(context, listing),
                         style: const TextStyle(
                           fontSize: 22,
                           color: AppColors.primaryGreen,
@@ -599,6 +1495,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 22),
+                      _transactionSection(listing),
+                      const SizedBox(height: 12),
+                      _offerSection(listing),
+                      const SizedBox(height: 14),
                       FilledButton.icon(
                         onPressed: () => _openContact(listing),
                         style: FilledButton.styleFrom(

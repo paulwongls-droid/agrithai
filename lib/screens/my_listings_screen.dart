@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:carousel_slider/carousel_slider.dart';
 
 import '../constants/app_colors.dart';
-import '../constants/listing_categories.dart';
 import '../l10n/app_text.dart';
 import '../models/listing_model.dart';
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
 import '../services/listing_service.dart';
+import '../services/transaction_service.dart';
 import '../widgets/agrithai_brand.dart';
+import '../utils/listing_price_display.dart';
 import '../widgets/language_menu_button.dart';
 import 'create_listing_screen.dart';
 import 'listing_detail_screen.dart';
@@ -26,6 +27,7 @@ class _MyListingsScreenState extends State<MyListingsScreen>
     with SingleTickerProviderStateMixin {
   final ListingService _listingService = ListingService();
   final AuthService _authService = AuthService();
+  final TransactionService _transactionService = TransactionService();
   late final TabController _tabController;
   UserModel? _currentUser;
 
@@ -102,12 +104,12 @@ class _MyListingsScreenState extends State<MyListingsScreen>
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: Text(AppText.t(context, 'ลบประกาศ', 'Delete Listing')),
+          title: Text(AppText.t(context, 'ลบประกาศ', 'Remove Listing')),
           content: Text(
             AppText.t(
               context,
               'ต้องการลบ "${listing.title}" ใช่หรือไม่?',
-              'Delete "${listing.title}"?',
+              'Remove "${listing.title}"?',
             ),
           ),
           actions: <Widget>[
@@ -164,6 +166,26 @@ class _MyListingsScreenState extends State<MyListingsScreen>
     final result = await _listingService.updateListing(
       listing.copyWith(status: 'sold', soldAt: DateTime.now()),
     );
+    if (result == true) {
+      final String sellerId = listing.sellerId.trim();
+      if (sellerId.isNotEmpty) {
+        try {
+          final existing = await _transactionService.fetchMyTransactionForListing(
+            listingId: listing.listingId,
+            userId: sellerId,
+          );
+          if (existing == null) {
+            await _transactionService.createManualSaleTransaction(
+              listingId: listing.listingId,
+              sellerId: sellerId,
+              agreedAmount: listing.price,
+            );
+          }
+        } catch (_) {
+          // Best-effort: listing marked sold; transaction history may be missing.
+        }
+      }
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -184,6 +206,21 @@ class _MyListingsScreenState extends State<MyListingsScreen>
     final DateTime? expires = listing.expiresAt;
     if (expires == null) return false;
     return expires.isBefore(DateTime.now());
+  }
+
+  /// Shared shape, padding, and outline weight for Edit / Mark as Sold / Remove.
+  ButtonStyle _listingCardOutlineButtonStyle({
+    required Color foreground,
+    required Color border,
+  }) {
+    return OutlinedButton.styleFrom(
+      foregroundColor: foreground,
+      side: BorderSide(color: border, width: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      minimumSize: const Size(0, 40),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    );
   }
 
   List<ListingModel> _filterByTab(List<ListingModel> all, int tabIndex) {
@@ -244,7 +281,9 @@ class _MyListingsScreenState extends State<MyListingsScreen>
   }
 
   Widget _buildListingCard(ListingModel listing) {
-    final bool isActive = listing.status == 'active' && !_isExpired(listing);
+    final String st = listing.status.trim();
+    final bool showMarkSold =
+        (st == 'active' || st.isEmpty) && st != 'sold' && st != 'inactive';
     return Card(
       elevation: 1.2,
       child: InkWell(
@@ -323,7 +362,7 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '฿${listing.price.toStringAsFixed(0)} · ${priceUnitLabel(context, listing.priceUnit)}',
+                      listingPriceDisplaySubtitle(context, listing),
                       style: AppTextStyles.priceEmphasis,
                     ),
                     const SizedBox(height: 4),
@@ -349,13 +388,27 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                       children: <Widget>[
                         OutlinedButton(
                           onPressed: () => _openEditListing(listing),
-                          child: Text(AppText.t(context, 'แก้ไข', 'Edit')),
+                          style: _listingCardOutlineButtonStyle(
+                            foreground: AppColors.primaryGreen,
+                            border: AppColors.primaryGreen,
+                          ),
+                          child: Text(
+                            AppText.t(context, 'แก้ไขประกาศ', 'Edit Listing'),
+                          ),
                         ),
-                        if (isActive)
-                          FilledButton.tonal(
+                        if (showMarkSold)
+                          OutlinedButton(
                             onPressed: () => _markAsSold(listing),
+                            style: _listingCardOutlineButtonStyle(
+                              foreground: AppColors.primaryGreen,
+                              border: AppColors.primaryGreen,
+                            ),
                             child: Text(
-                              AppText.t(context, 'ขายแล้ว', 'Mark Sold'),
+                              AppText.t(
+                                context,
+                                'ทำเครื่องหมายว่าขายแล้ว',
+                                'Mark as Sold',
+                              ),
                             ),
                           ),
                         OutlinedButton(
@@ -364,11 +417,13 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                               await _deleteListing(listing);
                             }
                           },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.red.shade700,
-                            side: BorderSide(color: Colors.red.shade300),
+                          style: _listingCardOutlineButtonStyle(
+                            foreground: Colors.red.shade700,
+                            border: Colors.red.shade300,
                           ),
-                          child: Text(AppText.t(context, 'ลบ', 'Delete')),
+                          child: Text(
+                            AppText.t(context, 'ลบประกาศ', 'Remove Listing'),
+                          ),
                         ),
                       ],
                     ),

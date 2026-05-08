@@ -8,6 +8,20 @@ import '../l10n/app_text.dart';
 // Legacy keys (4 old main categories + their subs) kept for existing data.
 // ---------------------------------------------------------------------------
 
+/// Thai label stored in Firestore as [ListingModel.priceUnit]; unlocks in-app offers.
+const String negotiablePriceUnitThai = 'บาท ต่อรอง';
+
+/// Treats any Unicode whitespace run like a normal space (matches Firestore rules).
+bool isNegotiablePriceUnit(String? unit) {
+  if (unit == null) return false;
+  final String normalized =
+      unit.trim().replaceAll(RegExp(r'\s+'), ' ');
+  return normalized == negotiablePriceUnitThai;
+}
+
+/// Buyer offers on negotiable listings must be at least this fraction of [ListingModel.price].
+const double negotiableMinimumOfferFraction = 0.8;
+
 /// Main listing categories (home chips + create listing).
 const List<String> listingMainCategories = <String>[
   'สัตว์เลี้ยงและปศุสัตว์',
@@ -112,37 +126,31 @@ const Map<String, List<String>> listingPriceUnitsByCategory =
         'บาท ต่อตัว',
         'บาท ต่อกิโลกรัม',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
       'ปลาและสัตว์น้ำ': <String>[
         'บาท ต่อกิโลกรัม',
         'บาท ต่อชิ้น',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
       'พืชผักและผลไม้': <String>[
         'บาท ต่อกิโลกรัม',
         'บาท ต่อตัน',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
       'เครื่องจักรกลการเกษตร': <String>[
         'บาท ต่อชิ้น',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
       'ปุ๋ย อาหารสัตว์ และเมล็ดพันธุ์': <String>[
         'บาท ต่อกิโลกรัม',
         'บาท ต่อถุง',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
       'ที่ดินและบริการ': <String>[
         'บาท ต่อไร่',
         'บาท ต่อตารางวา',
         'บาท ต่องาน',
         'บาท ต่อล็อต',
-        'บาท ต่อรอง',
       ],
     };
 
@@ -189,6 +197,18 @@ const List<String> listingQuantityUnits = <String>[
   'ตัว',
   'ชิ้น',
 ];
+
+/// Dropdown-only value; the saved [ListingModel.quantityUnit] is the text the
+/// user types (e.g. ตร.ม. วิ่ง, per linear m).
+const String listingQuantityUnitCustomChoice = 'อื่นๆ — ระบุเอง';
+
+bool isListingQuantityUnitCustomChoice(String? unit) =>
+    unit != null && unit.trim() == listingQuantityUnitCustomChoice;
+
+/// Values for the quantity-unit dropdown (preset units + [listingQuantityUnitCustomChoice]).
+List<String> listingQuantityUnitDropdownValues() {
+  return <String>[...listingQuantityUnits, listingQuantityUnitCustomChoice];
+}
 
 List<String> subCategoriesForCategory(String? category) {
   if (category == null || category.isEmpty) {
@@ -273,7 +293,7 @@ const Map<String, String> _priceUnitEn = <String, String>{
   'บาท ต่อกิโลกรัม': 'THB per kg',
   'บาท ต่อชิ้น': 'THB per piece',
   'บาท ต่อล็อต': 'THB per lot',
-  'บาท ต่อรอง': 'Negotiable',
+  negotiablePriceUnitThai: 'Negotiable',
   'บาท ต่อตัว': 'THB per head',
   'บาท ต่อตัน': 'THB per ton',
   'บาท ต่อถุง': 'THB per bag',
@@ -287,6 +307,7 @@ const Map<String, String> _quantityUnitEn = <String, String>{
   'ตัน': 'ton',
   'ตัว': 'head',
   'ชิ้น': 'piece',
+  listingQuantityUnitCustomChoice: 'Other (type unit)',
 };
 
 String categoryLabel(BuildContext context, String value) {
