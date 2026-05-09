@@ -21,6 +21,7 @@ import '../services/transaction_service.dart';
 import 'create_listing_screen.dart';
 import 'conversation_thread_screen.dart';
 import 'transaction_detail_screen.dart';
+import '../widgets/async_buyer_summary.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/agrithai_brand.dart';
 import '../widgets/language_menu_button.dart';
@@ -994,17 +995,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          AppText.t(
-                            context,
-                            'ผู้ซื้อ: ${offer.buyerId}',
-                            'Buyer: ${offer.buyerId}',
-                          ),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
+                        AsyncBuyerSummary(buyerId: offer.buyerId),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
@@ -1696,6 +1687,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                         builder: (context, sellerSnapshot) {
                           final Map<String, dynamic>? sellerData =
                               sellerSnapshot.data?.data();
+                          final bool ratingLoading =
+                              sellerSnapshot.connectionState ==
+                                  ConnectionState.waiting &&
+                              !sellerSnapshot.hasData;
                           final double rating = _sellerRating(sellerData);
                           final int ratingCount = _sellerRatingCount(
                             sellerData,
@@ -1703,6 +1698,17 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                           final DateTime? memberSince =
                               _sellerMemberSince(sellerData) ??
                               listing.createdAt;
+                          final String sellerTitle = isSeller
+                              ? AppText.t(
+                                  context,
+                                  'ผู้ขาย: คุณ',
+                                  'Seller: You',
+                                )
+                              : AppText.t(
+                                  context,
+                                  'ผู้ขาย: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
+                                  'Seller: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
+                                );
                           return Container(
                             width: double.infinity,
                             padding: const EdgeInsets.all(12),
@@ -1714,11 +1720,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
                                 Text(
-                                  AppText.t(
-                                    context,
-                                    'ผู้ขาย: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
-                                    'Seller: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
-                                  ),
+                                  sellerTitle,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 15,
@@ -1732,22 +1734,57 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                                     'Member since ${_formatDate(memberSince)}',
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: <Widget>[
-                                    const Icon(
-                                      Icons.star_rounded,
-                                      size: 18,
-                                      color: Colors.amber,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      ratingCount > 0
-                                          ? '${rating.toStringAsFixed(1)} (${AppText.t(context, '$ratingCount รีวิว', '$ratingCount reviews')})'
-                                          : '${rating.toStringAsFixed(1)} (${AppText.t(context, 'ยังไม่มีรีวิว', 'No reviews yet')})',
-                                    ),
-                                  ],
+                                const SizedBox(height: 8),
+                                Text(
+                                  isSeller
+                                      ? AppText.t(
+                                          context,
+                                          'คะแนนผู้ขายของคุณ',
+                                          'Your seller rating',
+                                        )
+                                      : AppText.t(
+                                          context,
+                                          'คะแนนผู้ขาย',
+                                          'Seller rating',
+                                        ),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade800,
+                                  ),
                                 ),
+                                const SizedBox(height: 4),
+                                if (ratingLoading)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 4),
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Row(
+                                    children: <Widget>[
+                                      const Icon(
+                                        Icons.star_rounded,
+                                        size: 18,
+                                        color: Colors.amber,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          ratingCount > 0
+                                              ? '${rating.toStringAsFixed(1)} (${AppText.t(context, '$ratingCount รีวิว', '$ratingCount reviews')})'
+                                              : '${rating.toStringAsFixed(1)} (${AppText.t(context, 'ยังไม่มีรีวิว', 'No reviews yet')})',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                               ],
                             ),
                           );

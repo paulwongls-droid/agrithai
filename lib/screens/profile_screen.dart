@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -422,20 +423,72 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       color: AppColors.primaryTint06,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: StreamBuilder<List<ListingModel>>(
-                      stream: _listingService.getMyListings(firebaseUser.uid),
-                      builder: (context, snapshot) {
-                        final count = snapshot.data?.length ?? 0;
-                        return Text(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        StreamBuilder<List<ListingModel>>(
+                          stream: _listingService.getMyListings(
+                            firebaseUser.uid,
+                          ),
+                          builder: (context, snapshot) {
+                            final count = snapshot.data?.length ?? 0;
+                            return Text(
+                              AppText.t(
+                                context,
+                                'จำนวนประกาศทั้งหมด: $count รายการ',
+                                'Total listings: $count',
+                              ),
+                              style: AppTextStyles.sectionBody,
+                              textAlign: TextAlign.center,
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
                           AppText.t(
                             context,
-                            'จำนวนประกาศทั้งหมด: $count รายการ',
-                            'Total listings: $count',
+                            'คะแนนผู้ขายของคุณ',
+                            'Your seller rating',
                           ),
-                          style: AppTextStyles.sectionBody,
+                          style: AppTextStyles.profileLabel,
                           textAlign: TextAlign.center,
-                        );
-                      },
+                        ),
+                        const SizedBox(height: 6),
+                        StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                          stream: FirebaseFirestore.instance
+                              .collection('users')
+                              .doc(firebaseUser.uid)
+                              .snapshots(),
+                          builder: (context, sellerSnap) {
+                            final Map<String, dynamic>? data =
+                                sellerSnap.data?.data();
+                            final double rating =
+                                (data?['rating'] as num?)?.toDouble() ?? 0;
+                            final int ratingCount =
+                                (data?['ratingCount'] as num?)?.toInt() ?? 0;
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                const Icon(
+                                  Icons.star_rounded,
+                                  size: 18,
+                                  color: Colors.amber,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    ratingCount > 0
+                                        ? '${rating.toStringAsFixed(1)} (${AppText.t(context, '$ratingCount รีวิว', '$ratingCount reviews')})'
+                                        : '${rating.toStringAsFixed(1)} (${AppText.t(context, 'ยังไม่มีรีวิว', 'No reviews yet')})',
+                                    style: AppTextStyles.sectionBody,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 14),

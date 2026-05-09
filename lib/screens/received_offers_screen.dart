@@ -9,6 +9,7 @@ import '../models/offer_model.dart';
 import '../services/listing_service.dart';
 import '../services/offer_seller_actions.dart';
 import '../widgets/agrithai_brand.dart';
+import '../widgets/async_buyer_summary.dart';
 import '../widgets/async_listing_title.dart';
 import '../widgets/language_menu_button.dart';
 
@@ -234,17 +235,7 @@ class _ReceivedOffersScreenState extends State<ReceivedOffersScreen> {
                               ),
                             ),
                             const SizedBox(height: 4),
-                            Text(
-                              AppText.t(
-                                context,
-                                'ผู้ซื้อ: ${o.buyerId}',
-                                'Buyer: ${o.buyerId}',
-                              ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
+                            AsyncBuyerSummary(buyerId: o.buyerId),
                             const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
