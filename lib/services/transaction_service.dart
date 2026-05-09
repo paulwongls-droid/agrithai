@@ -235,9 +235,15 @@ class TransactionService {
     if (a.isEmpty) return false;
     if (score < 0 || score > 5) return false;
     if (tx.status != 'completed') return false;
+    // Only transaction participants can review.
+    if (a != tx.buyerId && a != tx.sellerId) {
+      return false;
+    }
 
     // Rate the counterparty (both users can rate each other).
     final String recipientId = (a == tx.buyerId) ? tx.sellerId : tx.buyerId;
+    // Manual/off-app sales don't have a real counterparty to rate.
+    if (recipientId.trim().isEmpty || recipientId == manualPartyId) return false;
 
     final DocumentReference<Map<String, dynamic>> reviewRef = _reviewsRef(tx.transactionId).doc(a);
     final DocumentSnapshot<Map<String, dynamic>> existing = await reviewRef.get();

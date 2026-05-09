@@ -196,6 +196,7 @@ const List<String> listingQuantityUnits = <String>[
   'ตัน',
   'ตัว',
   'ชิ้น',
+  'ถุง',
 ];
 
 /// Dropdown-only value; the saved [ListingModel.quantityUnit] is the text the
@@ -208,6 +209,32 @@ bool isListingQuantityUnitCustomChoice(String? unit) =>
 /// Values for the quantity-unit dropdown (preset units + [listingQuantityUnitCustomChoice]).
 List<String> listingQuantityUnitDropdownValues() {
   return <String>[...listingQuantityUnits, listingQuantityUnitCustomChoice];
+}
+
+enum ListingUnitKind { weight, count, area, lot, unknown }
+
+ListingUnitKind unitKindForPriceUnit(String? priceUnit) {
+  final String u = priceUnit?.trim() ?? '';
+  if (u.isEmpty) return ListingUnitKind.unknown;
+  if (isNegotiablePriceUnit(u)) return ListingUnitKind.unknown;
+  if (u.contains('กิโลกรัม') || u.contains('ตัน')) return ListingUnitKind.weight;
+  if (u.contains('ตัว') || u.contains('ชิ้น') || u.contains('ถุง')) {
+    return ListingUnitKind.count;
+  }
+  if (u.contains('ไร่') || u.contains('ตารางวา') || u.contains('งาน')) {
+    return ListingUnitKind.area;
+  }
+  if (u.contains('ล็อต')) return ListingUnitKind.lot;
+  return ListingUnitKind.unknown;
+}
+
+ListingUnitKind unitKindForQuantityUnit(String? quantityUnit) {
+  final String u = quantityUnit?.trim() ?? '';
+  if (u.isEmpty) return ListingUnitKind.unknown;
+  if (u == 'กิโลกรัม' || u == 'ตัน') return ListingUnitKind.weight;
+  if (u == 'ตัว' || u == 'ชิ้น' || u == 'ถุง') return ListingUnitKind.count;
+  // Custom units are not supported for auto-deduct validation.
+  return ListingUnitKind.unknown;
 }
 
 List<String> subCategoriesForCategory(String? category) {
@@ -307,6 +334,7 @@ const Map<String, String> _quantityUnitEn = <String, String>{
   'ตัน': 'ton',
   'ตัว': 'head',
   'ชิ้น': 'piece',
+  'ถุง': 'bag',
   listingQuantityUnitCustomChoice: 'Other (type unit)',
 };
 
