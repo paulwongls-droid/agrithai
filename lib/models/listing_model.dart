@@ -16,6 +16,9 @@ class ListingModel {
   final String priceUnit;
   final double quantity;
   final String quantityUnit;
+  /// When true, future versions may auto-deduct remaining quantity per transaction.
+  /// Currently used for validation only.
+  final bool autoDeductEnabled;
   final List<String> images;
   final String province;
   final String amphoe;
@@ -42,6 +45,7 @@ class ListingModel {
     required this.priceUnit,
     required this.quantity,
     required this.quantityUnit,
+    this.autoDeductEnabled = false,
     required this.images,
     required this.province,
     required this.amphoe,
@@ -72,6 +76,7 @@ class ListingModel {
       priceUnit: (map['priceUnit'] as String?) ?? '',
       quantity: (map['quantity'] as num?)?.toDouble() ?? 0.0,
       quantityUnit: (map['quantityUnit'] as String?) ?? '',
+      autoDeductEnabled: (map['autoDeductEnabled'] as bool?) ?? false,
       images: ((map['images'] as List?) ?? const <dynamic>[])
           .map((item) => item.toString())
           .toList(),
@@ -111,6 +116,7 @@ class ListingModel {
       'priceUnit': priceUnit,
       'quantity': quantity,
       'quantityUnit': quantityUnit,
+      'autoDeductEnabled': autoDeductEnabled,
       'images': images,
       'province': province,
       'amphoe': amphoe,
@@ -138,6 +144,7 @@ class ListingModel {
     String? priceUnit,
     double? quantity,
     String? quantityUnit,
+    bool? autoDeductEnabled,
     List<String>? images,
     String? province,
     String? amphoe,
@@ -163,6 +170,7 @@ class ListingModel {
       priceUnit: priceUnit ?? this.priceUnit,
       quantity: quantity ?? this.quantity,
       quantityUnit: quantityUnit ?? this.quantityUnit,
+      autoDeductEnabled: autoDeductEnabled ?? this.autoDeductEnabled,
       images: images ?? this.images,
       province: province ?? this.province,
       amphoe: amphoe ?? this.amphoe,

@@ -54,6 +54,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
   String? _selectedRegion;
   /// When true, saved [ListingModel.priceUnit] is [negotiablePriceUnitThai] (offers enabled).
   bool _listingNegotiable = false;
+  bool _autoDeductEnabled = false;
 
   final List<File> _pickedImages = <File>[];
   final List<String> _existingImageUrls = <String>[];
@@ -124,6 +125,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         _selectedProvince = listing.province.isEmpty ? null : listing.province;
         _selectedAmphoe = listing.amphoe.isEmpty ? null : listing.amphoe;
         _selectedRegion = regionForProvince(_selectedProvince);
+        _autoDeductEnabled = listing.autoDeductEnabled;
         _existingImageUrls
           ..clear()
           ..addAll(listing.images);
@@ -355,6 +357,34 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       resolvedQuantityUnit = quantityUnit;
     }
 
+    if (_autoDeductEnabled) {
+      if (_listingNegotiable) {
+        _showSnack(
+          AppText.t(
+            context,
+            'ยังไม่รองรับหักสต็อกอัตโนมัติสำหรับประกาศแบบต่อรอง',
+            'Auto-deduct is not supported for negotiable listings yet.',
+          ),
+        );
+        return;
+      }
+      final ListingUnitKind pk = unitKindForPriceUnit(resolvedPriceUnit);
+      final ListingUnitKind qk = unitKindForQuantityUnit(resolvedQuantityUnit);
+      if (pk == ListingUnitKind.unknown ||
+          qk == ListingUnitKind.unknown ||
+          pk != qk ||
+          pk == ListingUnitKind.lot) {
+        _showSnack(
+          AppText.t(
+            context,
+            'เพื่อเปิดหักสต็อกอัตโนมัติ หน่วยราคาและหน่วยจำนวนต้องอยู่ประเภทเดียวกัน (น้ำหนัก/จำนวน/พื้นที่) และต้องไม่ใช่ “ต่อล็อต”',
+            'To enable auto-deduct, price unit and quantity unit must be the same kind (weight/count/area) and not “per lot”.',
+          ),
+        );
+        return;
+      }
+    }
+
     final String listingId =
         _editingListing?.listingId ?? _listingService.allocateListingId();
 
@@ -424,6 +454,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         priceUnit: resolvedPriceUnit,
         quantity: quantity,
         quantityUnit: resolvedQuantityUnit,
+        autoDeductEnabled: _autoDeductEnabled,
         images: imageUrls,
         province: _selectedProvince!,
         amphoe: _selectedAmphoe ?? '',
@@ -956,6 +987,9 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
                               setState(() {
                                 _listingNegotiable =
                                     value == _pricingModeNegotiable;
+                                if (_listingNegotiable) {
+                                  _autoDeductEnabled = false;
+                                }
                                 if (!_listingNegotiable) {
                                   _selectedPriceUnit =
                                       coercePriceUnitForCategory(
@@ -1047,6 +1081,31 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
                               context,
                               'จำนวนทั้งหมดที่มี *',
                               'Total quantity available *',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            value: _autoDeductEnabled,
+                            onChanged: _listingNegotiable
+                                ? null
+                                : (bool v) => setState(() {
+                                      _autoDeductEnabled = v;
+                                    }),
+                            title: Text(
+                              AppText.t(
+                                context,
+                                'เปิดหักสต็อกอัตโนมัติ (เตรียมรองรับในอนาคต)',
+                                'Enable auto-deduct stock (future feature)',
+                              ),
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              AppText.t(
+                                context,
+                                'เมื่อเปิดใช้งาน หน่วยราคาและหน่วยจำนวนต้องอยู่ประเภทเดียวกัน (น้ำหนัก/จำนวน/พื้นที่)',
+                                'When enabled, price and quantity units must be the same kind (weight/count/area).',
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
