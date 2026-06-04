@@ -3,7 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../constants/category_visuals.dart';
 
-/// Category glyph: prefers bundled SVG when configured, otherwise Phosphor icon font.
+/// Category glyph: prefers bundled SVG when configured, otherwise Material icon.
 class CategoryIcon extends StatelessWidget {
   const CategoryIcon({
     super.key,

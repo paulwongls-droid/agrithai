@@ -199,14 +199,21 @@ class ListingService {
     }
   }
 
-  Future<bool?> updateListing(ListingModel listing) async {
+  Future<bool?> updateListing(
+    ListingModel listing, {
+    bool clearMachineTranslations = false,
+  }) async {
     _lastWriteErrorDetail = null;
     _lastWriteRecoveredFromTimeout = false;
     try {
       await _runWriteWithRetry(
         () => _listings
             .doc(listing.listingId)
-            .update(listing.toMap())
+            .update(
+              listing.toMapForSellerUpdate(
+                clearMachineTranslations: clearMachineTranslations,
+              ),
+            )
             .timeout(_firestoreTimeout),
       );
       return true;

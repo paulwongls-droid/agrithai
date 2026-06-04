@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+
+import 'listing_share_image_stub.dart'
+    if (dart.library.io) 'listing_share_image_io.dart' as share_image;
 
 import '../constants/listing_categories.dart';
 import 'listing_price_display.dart';
@@ -12,22 +11,34 @@ import '../constants/listing_share_config.dart';
 import '../constants/thai_provinces.dart';
 import '../l10n/app_text.dart';
 import '../models/listing_model.dart';
+import 'listing_localized_copy.dart';
 
 class ListingShare {
   ListingShare._();
 
-  static String _shareSubject(ListingModel listing) {
-    return 'AgriThai: ${listing.title}';
+  static String _shareSubject(BuildContext context, ListingModel listing) {
+    final String title =
+        resolveListingTitleForDisplay(listing, context).text.trim();
+    final String line =
+        title.isNotEmpty ? title : listing.title.trim();
+    return 'AgriThai: ${line.isNotEmpty ? line : listing.listingId}';
   }
 
   static String _shareText(BuildContext context, ListingModel listing) {
+    final String title =
+        resolveListingTitleForDisplay(listing, context).text.trim();
+    final String titleLine =
+        title.isNotEmpty ? title : listing.title.trim();
+
     final String deep = ListingShareConfig.listingDeepLink(listing.listingId);
     final String? web = ListingShareConfig.listingHttpsUrl(listing.listingId);
     final String play = ListingShareConfig.playStoreUrl();
     final String ios = ListingShareConfig.iosAppStoreUrl.trim();
 
     final StringBuffer buf = StringBuffer()
-      ..writeln('AgriThai: ${listing.title}')
+      ..writeln(
+        'AgriThai: ${titleLine.isNotEmpty ? titleLine : listing.listingId}',
+      )
       ..writeln(
         '${AppText.t(context, 'ราคา', 'Price')} ${listingPriceDisplaySubtitle(context, listing)}',
       )
@@ -59,41 +70,30 @@ class ListingShare {
     return buf.toString();
   }
 
-  static Future<File?> _downloadListingImage(String url) async {
-    if (kIsWeb) return null;
-    try {
-      final http.Response r = await http.get(Uri.parse(url));
-      if (r.statusCode != 200) return null;
-      final Directory dir = await getTemporaryDirectory();
-      final File file = File(
-        '${dir.path}/agrithai_share_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
-      await file.writeAsBytes(r.bodyBytes);
-      return file;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<void> _shareTextOnly(ListingModel listing, String text) async {
+  static Future<void> _shareTextOnly(
+    BuildContext context,
+    ListingModel listing,
+    String text,
+  ) async {
     await SharePlus.instance.share(
       ShareParams(
         text: text,
-        subject: _shareSubject(listing),
+        subject: _shareSubject(context, listing),
       ),
     );
   }
 
   static Future<void> _shareWithImageFile(
+    BuildContext context,
     ListingModel listing,
     String text,
-    File imageFile,
+    XFile imageFile,
   ) async {
     await SharePlus.instance.share(
       ShareParams(
         text: text,
-        subject: _shareSubject(listing),
-        files: <XFile>[XFile(imageFile.path, mimeType: 'image/jpeg')],
+        subject: _shareSubject(context, listing),
+        files: <XFile>[imageFile],
       ),
     );
   }
@@ -130,7 +130,7 @@ class ListingShare {
                 ),
                 onTap: () async {
                   Navigator.of(sheetContext).pop();
-                  await _shareTextOnly(listing, text);
+                  await _shareTextOnly(sheetContext, listing, text);
                 },
               ),
               ListTile(
@@ -152,26 +152,25 @@ class ListingShare {
                 onTap: () async {
                   Navigator.of(sheetContext).pop();
                   if (!context.mounted) return;
-                  final File? file =
-                      await _downloadListingImage(listing.images.first);
+                  final XFile? file = await share_image
+                      .downloadListingImageForShare(listing.images.first);
+                  if (!context.mounted) return;
                   if (file == null) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            AppText.t(
-                              context,
-                              'โหลดรูปไม่สำเร็จ แชร์เฉพาะข้อความแทน',
-                              'Could not load image. Sharing text only.',
-                            ),
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          AppText.t(
+                            context,
+                            'โหลดรูปไม่สำเร็จ แชร์เฉพาะข้อความแทน',
+                            'Could not load image. Sharing text only.',
                           ),
                         ),
-                      );
-                    }
-                    await _shareTextOnly(listing, text);
+                      ),
+                    );
+                    await _shareTextOnly(context, listing, text);
                     return;
                   }
-                  await _shareWithImageFile(listing, text, file);
+                  await _shareWithImageFile(context, listing, text, file);
                 },
               ),
             ],
@@ -189,7 +188,7 @@ class ListingShare {
     final bool canOfferPhoto = !kIsWeb && listing.images.isNotEmpty;
 
     if (!canOfferPhoto) {
-      await _shareTextOnly(listing, text);
+      await _shareTextOnly(context, listing, text);
       return;
     }
 

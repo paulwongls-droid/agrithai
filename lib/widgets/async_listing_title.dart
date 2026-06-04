@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/listing_model.dart';
 import '../services/listing_service.dart';
+import 'listing_localized_text.dart';
 
 /// Loads listing title once; falls back to [listingId] if missing.
 class AsyncListingTitle extends StatefulWidget {
@@ -22,7 +23,7 @@ class AsyncListingTitle extends StatefulWidget {
 
 class _AsyncListingTitleState extends State<AsyncListingTitle> {
   final ListingService _listingService = ListingService();
-  String? _title;
+  ListingModel? _listing;
   bool _loading = true;
 
   @override
@@ -42,13 +43,13 @@ class _AsyncListingTitleState extends State<AsyncListingTitle> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
-      _title = null;
+      _listing = null;
     });
     final ListingModel? listing =
         await _listingService.fetchListingById(widget.listingId);
     if (!mounted) return;
     setState(() {
-      _title = listing?.title;
+      _listing = listing;
       _loading = false;
     });
   }
@@ -63,11 +64,16 @@ class _AsyncListingTitleState extends State<AsyncListingTitle> {
         overflow: TextOverflow.ellipsis,
       );
     }
-    final String trimmed = _title?.trim() ?? '';
-    final String text =
-        trimmed.isNotEmpty ? trimmed : widget.listingId;
+    final ListingModel? listing = _listing;
+    if (listing != null) {
+      return ListingLocalizedTitleText(
+        listing: listing,
+        style: widget.style,
+        maxLines: widget.maxLines,
+      );
+    }
     return Text(
-      text,
+      widget.listingId,
       style: widget.style,
       maxLines: widget.maxLines,
       overflow: TextOverflow.ellipsis,

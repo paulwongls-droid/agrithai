@@ -1,0 +1,35 @@
+AgriThai — Web app release checklist
+====================================
+Last updated: 2026-05-21
+
+Live URL (after deploy): https://agrithai-4a10a.web.app/
+
+Build & deploy (from repo root)
+-------------------------------
+  powershell -File tool/build_and_stage_web.ps1
+  firebase deploy --only hosting
+
+Firebase Console — required for web login (Phone OTP)
+-----------------------------------------------------
+1) Authentication → Sign-in method → Phone → Enabled
+2) Authentication → Settings → Authorized domains:
+   - agrithai-4a10a.web.app
+   - agrithai-4a10a.firebaseapp.com
+   - localhost (for local testing)
+3) If App Check enforcement is ON for Auth/Firestore:
+   - Register the web app in App Check
+   - Build with: --dart-define=WEB_RECAPTCHA_SITE_KEY=<your-recaptcha-v3-site-key>
+   OR temporarily use Monitor mode until keys are configured
+
+Local test
+----------
+  flutter run -d chrome
+  flutter run -d web-server --web-port=8080
+
+Static pages (still served from build output)
+---------------------------------------------
+  /privacy  → privacy.html
+  /terms    → terms.html
+  /l/<id>   → Flutter SPA (listing deep link)
+
+Support: supportagrithai@gmail.com

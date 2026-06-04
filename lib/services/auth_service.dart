@@ -1,7 +1,8 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/user_model.dart';
 
@@ -13,7 +14,9 @@ String firebaseAuthMessageTh(FirebaseAuthException e) {
     case 'missing-phone-number':
       return 'กรุณากรอกเบอร์โทรศัพท์';
     case 'missing-client-identifier':
-      return 'การยืนยันแอปไม่ครบ (เช่น SHA-1 ของแอปใน Firebase Console) กรุณาตรวจสอบการตั้งค่า';
+      return kIsWeb
+          ? 'การยืนยันเว็บไม่ครบ (ตรวจสอบ reCAPTCHA และโดเมนใน Firebase Console)'
+          : 'การยืนยันแอปไม่ครบ (เช่น SHA-1 ของแอปใน Firebase Console) กรุณาตรวจสอบการตั้งค่า';
     case 'quota-exceeded':
       return 'ขออภัย ระบบส่งรหัสเกินขีดจำกัดชั่วคราว กรุณาลองใหม่ภายหลัง';
     case 'too-many-requests':
@@ -33,7 +36,11 @@ String firebaseAuthMessageTh(FirebaseAuthException e) {
       return 'การเข้าสู่ระบบด้วยเบอร์โทรยังไม่เปิดใช้งานในระบบ';
     case 'invalid-app-credential':
     case 'app-not-authorized':
-      return 'แอปยังไม่ได้ลงทะเบียนกับ Firebase ถูกต้อง (ตรวจสอบ SHA-1/กุญแจแอป)';
+      return kIsWeb
+          ? 'โดเมนเว็บยังไม่ได้รับอนุญาตใน Firebase (เพิ่ม agrithai-4a10a.web.app ใน Authorized domains)'
+          : 'แอปยังไม่ได้ลงทะเบียนกับ Firebase ถูกต้อง (ตรวจสอบ SHA-1/กุญแจแอป)';
+    case 'captcha-check-failed':
+      return 'ยืนยัน reCAPTCHA ไม่สำเร็จ กรุณาลองใหม่';
     case 'internal-error':
       return 'เซิร์ฟเวอร์ยืนยันเบอร์มีปัญหา กรุณาลองใหม่หรือตรวจการตั้งค่า Firebase';
     default:
@@ -41,6 +48,19 @@ String firebaseAuthMessageTh(FirebaseAuthException e) {
           ? e.message!.trim()
           : 'เกิดข้อผิดพลาด กรุณาลองใหม่';
   }
+}
+
+/// Phone sign-in session returned by [AuthService.sendOtp].
+class PhoneSignInSession {
+  const PhoneSignInSession._({
+    this.verificationId,
+    this.confirmationResult,
+  });
+
+  final String? verificationId;
+  final ConfirmationResult? confirmationResult;
+
+  bool get isWebFlow => confirmationResult != null;
 }
 
 class AuthService {
@@ -57,15 +77,32 @@ class AuthService {
 
   /// Sends SMS / starts phone verification.
   ///
-  /// The [Future] completes with a [verificationId] when `codeSent` (or
-  /// `codeAutoRetrievalTimeout` on Android) runs — **not** when
-  /// `verifyPhoneNumber`'s internal future resolves, which is often earlier.
-  Future<String?> sendOtp({
+  /// On web, pass [recaptchaVerifier] (bound to `#recaptcha-container` in
+  /// `web/index.html`). Returns [PhoneSignInSession] with either a
+  /// [verificationId] (mobile) or [ConfirmationResult] (web).
+  Future<PhoneSignInSession?> sendOtp({
     required String phoneNumber,
     required void Function(String verificationId, int? resendToken) onCodeSent,
     required void Function(FirebaseAuthException error) onVerificationFailed,
+    RecaptchaVerifier? recaptchaVerifier,
     Duration timeout = const Duration(seconds: 60),
   }) async {
+    if (kIsWeb) {
+      try {
+        final ConfirmationResult result = await _auth.signInWithPhoneNumber(
+          phoneNumber,
+          recaptchaVerifier,
+        );
+        onCodeSent('web', null);
+        return PhoneSignInSession._(confirmationResult: result);
+      } on FirebaseAuthException catch (error) {
+        onVerificationFailed(error);
+        return null;
+      } catch (_) {
+        return null;
+      }
+    }
+
     final Completer<String?> done = Completer<String?>();
 
     try {
@@ -104,21 +141,29 @@ class AuthService {
       }
     }
 
+    String? verificationId;
     try {
-      return await done.future.timeout(
+      verificationId = await done.future.timeout(
         timeout + const Duration(seconds: 15),
         onTimeout: () => null,
       );
     } catch (_) {
-      return null;
+      verificationId = null;
     }
+
+    if (verificationId == null) return null;
+    return PhoneSignInSession._(verificationId: verificationId);
   }
 
   Future<UserCredential?> verifyOtp({
     required String verificationId,
     required String smsCode,
+    ConfirmationResult? confirmationResult,
   }) async {
     try {
+      if (confirmationResult != null) {
+        return await confirmationResult.confirm(smsCode);
+      }
       final credential = PhoneAuthProvider.credential(
         verificationId: verificationId,
         smsCode: smsCode,

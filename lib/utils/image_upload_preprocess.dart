@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
@@ -15,7 +13,6 @@ const int kProfileAvatarMaxEdge = 960;
 /// JPEG quality for profile avatar.
 const int kProfileJpegQuality = 86;
 
-/// Heavy decode/resize runs off the UI isolate.
 Uint8List? _profileAvatarBytes(Uint8List bytes) {
   try {
     final img.Image? decoded = img.decodeImage(bytes);
@@ -80,34 +77,23 @@ Uint8List? _listingPhotoBytes(Uint8List bytes) {
   }
 }
 
-Future<File> _writeTempJpg(Uint8List data, String prefix) async {
-  final String path =
-      '${Directory.systemTemp.path}/${prefix}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-  final File file = File(path);
-  await file.writeAsBytes(data, flush: true);
-  return file;
-}
-
-/// Center square crop + resize + JPEG. Use before [StorageService.uploadProfileImage].
-Future<File?> preprocessProfileAvatar(File source) async {
+/// Center square crop + resize + JPEG. Use before profile image upload.
+Future<Uint8List?> preprocessProfileAvatarBytes(Uint8List source) async {
   try {
-    final Uint8List bytes = await source.readAsBytes();
-    final Uint8List? out = await compute(_profileAvatarBytes, bytes);
+    final Uint8List? out = await compute(_profileAvatarBytes, source);
     if (out == null || out.isEmpty) return null;
-    return _writeTempJpg(out, 'profile_prep');
+    return out;
   } catch (_) {
     return null;
   }
 }
 
-/// Resize by long edge + JPEG. Use before [StorageService.uploadListingImage].
-/// Returns [source] unchanged if preprocessing fails.
-Future<File> preprocessListingPhoto(File source) async {
+/// Resize by long edge + JPEG. Use before listing image upload.
+Future<Uint8List> preprocessListingPhotoBytes(Uint8List source) async {
   try {
-    final Uint8List bytes = await source.readAsBytes();
-    final Uint8List? out = await compute(_listingPhotoBytes, bytes);
+    final Uint8List? out = await compute(_listingPhotoBytes, source);
     if (out == null || out.isEmpty) return source;
-    return _writeTempJpg(out, 'listing_prep');
+    return out;
   } catch (_) {
     return source;
   }

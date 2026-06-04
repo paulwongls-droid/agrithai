@@ -1,16 +1,30 @@
+import 'dart:developer' as developer;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
 import '../models/transaction_model.dart';
 import '../models/transaction_review_model.dart';
-import 'auth_service.dart';
+
+/// Outcome of [TransactionService.submitReview] for UI copy and logging.
+enum SubmitReviewResult {
+  success,
+  emptyAuthor,
+  invalidScore,
+  transactionNotCompleted,
+  notParticipant,
+  noCounterpartyToRate,
+  alreadyReviewed,
+  reviewSaveFailed,
+  /// Review document exists but Cloud Function sync did not complete (deploy/network).
+  ratingAggregationFailed,
+}
 
 class TransactionService {
-  TransactionService({FirebaseFirestore? firestore, AuthService? authService})
-    : _firestore = firestore ?? FirebaseFirestore.instance,
-      _authService = authService ?? AuthService(firestore: firestore);
+  TransactionService({FirebaseFirestore? firestore})
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
-  final AuthService _authService;
 
   /// Sentinel id used when a sale is marked manually (no known counterparty).
   static const String manualPartyId = 'manual';
@@ -225,36 +239,121 @@ class TransactionService {
     }
   }
 
-  Future<bool> submitReview({
+  Future<SubmitReviewResult> submitReview({
     required TransactionModel tx,
     required String authorId,
     required double score,
     required String text,
   }) async {
     final String a = authorId.trim();
-    if (a.isEmpty) return false;
-    if (score < 0 || score > 5) return false;
-    if (tx.status != 'completed') return false;
+    if (a.isEmpty) {
+      developer.log('submitReview: empty author', name: 'TransactionService');
+      return SubmitReviewResult.emptyAuthor;
+    }
+    if (score < 0 || score > 5) {
+      developer.log('submitReview: invalid score=$score', name: 'TransactionService');
+      return SubmitReviewResult.invalidScore;
+    }
+    if (tx.status != 'completed') {
+      developer.log(
+        'submitReview: tx not completed status=${tx.status} id=${tx.transactionId}',
+        name: 'TransactionService',
+      );
+      return SubmitReviewResult.transactionNotCompleted;
+    }
+    // Only transaction participants can review.
+    if (a != tx.buyerId && a != tx.sellerId) {
+      developer.log(
+        'submitReview: author not participant tx=${tx.transactionId}',
+        name: 'TransactionService',
+      );
+      return SubmitReviewResult.notParticipant;
+    }
 
     // Rate the counterparty (both users can rate each other).
     final String recipientId = (a == tx.buyerId) ? tx.sellerId : tx.buyerId;
+    // Manual/off-app sales don't have a real counterparty to rate.
+    if (recipientId.trim().isEmpty || recipientId == manualPartyId) {
+      developer.log(
+        'submitReview: no counterparty recipient=$recipientId',
+        name: 'TransactionService',
+      );
+      return SubmitReviewResult.noCounterpartyToRate;
+    }
 
-    final DocumentReference<Map<String, dynamic>> reviewRef = _reviewsRef(tx.transactionId).doc(a);
-    final DocumentSnapshot<Map<String, dynamic>> existing = await reviewRef.get();
-    if (existing.exists) return false;
+    final DocumentReference<Map<String, dynamic>> reviewRef =
+        _reviewsRef(tx.transactionId).doc(a);
+    final DocumentSnapshot<Map<String, dynamic>> existing;
+    try {
+      existing = await reviewRef.get();
+    } catch (e, st) {
+      developer.log(
+        'submitReview: load existing review failed tx=${tx.transactionId}',
+        name: 'TransactionService',
+        error: e,
+        stackTrace: st,
+      );
+      return SubmitReviewResult.reviewSaveFailed;
+    }
+    if (existing.exists) {
+      developer.log(
+        'submitReview: already reviewed tx=${tx.transactionId} author=$a',
+        name: 'TransactionService',
+      );
+      return SubmitReviewResult.alreadyReviewed;
+    }
 
-    await reviewRef.set(<String, dynamic>{
-      'authorId': a,
-      'sellerId': tx.sellerId,
-      'buyerId': tx.buyerId,
-      'score': score,
-      'text': text.trim(),
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    try {
+      await reviewRef.set(<String, dynamic>{
+        'authorId': a,
+        'sellerId': tx.sellerId,
+        'buyerId': tx.buyerId,
+        'score': score,
+        'text': text.trim(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e, st) {
+      developer.log(
+        'submitReview: reviewSaveFailed tx=${tx.transactionId}',
+        name: 'TransactionService',
+        error: e,
+        stackTrace: st,
+      );
+      return SubmitReviewResult.reviewSaveFailed;
+    }
 
-    // Update denormalized aggregates on recipient's user profile.
-    await _authService.addSellerRating(sellerId: recipientId, score: score);
-    return true;
+    // HTTPS callable (Gen2): Firestore triggers are not used — DB region
+    // (e.g. asia-southeast3) may be unsupported for Eventarc + Gen2 triggers.
+    try {
+      final HttpsCallable callable = FirebaseFunctions.instanceFor(
+        region: 'asia-southeast1',
+      ).httpsCallable('syncTransactionReviewRating');
+      await callable.call(<String, dynamic>{'transactionId': tx.transactionId});
+    } on FirebaseFunctionsException catch (e, st) {
+      developer.log(
+        'submitReview: rating sync callable failed code=${e.code} '
+        'message=${e.message}',
+        name: 'TransactionService',
+        error: e,
+        stackTrace: st,
+      );
+      return SubmitReviewResult.ratingAggregationFailed;
+    } catch (e, st) {
+      developer.log(
+        'submitReview: rating sync failed $e',
+        name: 'TransactionService',
+        error: e,
+        stackTrace: st,
+      );
+      return SubmitReviewResult.ratingAggregationFailed;
+    }
+
+    developer.log(
+      'submitReview: success tx=${tx.transactionId} author=$a '
+      'recipient=$recipientId stars=$score',
+      name: 'TransactionService',
+    );
+    return SubmitReviewResult.success;
   }
 }
 

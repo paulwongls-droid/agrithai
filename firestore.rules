@@ -109,8 +109,11 @@ service cloud.firestore {
     }
 
     // Offers only when listing.priceUnit is negotiable (Thai label stored in documents).
+    // Negotiable OR fixed-price with a positive list price (buy-at-listed-price flow).
     function listingAllowsBuyerOffers(listingId) {
-      return listingPriceUnitNegotiable(listingId);
+      let L = listingSnapshotData(listingId);
+      let lp = listingListPrice(L);
+      return listingPriceUnitNegotiable(listingId) || lp > 0;
     }
 
     // Negotiable listings with a positive list price: enforce minimum offer (80%).
@@ -119,6 +122,21 @@ service cloud.firestore {
       let listPrice = listingListPrice(L);
       return !(listingPriceUnitNegotiable(listingId) && listPrice > 0)
         || amount >= listPrice * 0.8;
+    }
+
+    // Fixed-price listings: amount must match list price (±0.01 for float jitter).
+    function fixedListedPriceOfferOk(listingId, amount) {
+      let L = listingSnapshotData(listingId);
+      let listPrice = listingListPrice(L);
+      return !listingPriceUnitNegotiable(listingId)
+        && listPrice > 0
+        && amount >= listPrice - 0.01
+        && amount <= listPrice + 0.01;
+    }
+
+    function offerAmountAllowed(listingId, amount) {
+      return negotiableOfferAmountOk(listingId, amount)
+        || fixedListedPriceOfferOk(listingId, amount);
     }
 
     function isConversationMember(conversationId) {
@@ -341,9 +359,10 @@ service cloud.firestore {
       allow create: if request.auth != null
         && request.resource.data.sellerId is string
         && request.resource.data.sellerId.trim() == request.auth.uid;
-      allow update, delete: if request.auth != null
-        && resource.data.sellerId is string
-        && resource.data.sellerId.trim() == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (request.auth != null
+            && resource.data.sellerId is string
+            && resource.data.sellerId.trim() == request.auth.uid);
 
       match /offers/{offerId} {
         allow list: if signedIn()
@@ -375,7 +394,7 @@ service cloud.firestore {
           && request.resource.data.sellerId is string
           && request.resource.data.sellerId.trim() == listingSellerId(listingId)
           && listingAllowsBuyerOffers(listingId)
-          && negotiableOfferAmountOk(listingId, request.resource.data.amount)
+          && offerAmountAllowed(listingId, request.resource.data.amount)
           && isNumeric(request.resource.data.amount)
           && request.resource.data.amount > 0
           && request.resource.data.status == 'pending'
@@ -431,7 +450,7 @@ service cloud.firestore {
               && request.resource.data.sellerId is string
               && request.resource.data.sellerId.trim() == listingSellerId(listingId)
               && listingAllowsBuyerOffers(listingId)
-              && negotiableOfferAmountOk(listingId, request.resource.data.amount)
+              && offerAmountAllowed(listingId, request.resource.data.amount)
               && isNumeric(request.resource.data.amount)
               && request.resource.data.amount > 0
               && offerExpiresAtWindowOk(request.resource.data.expiresAt)

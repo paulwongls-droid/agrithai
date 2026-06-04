@@ -11,6 +11,7 @@ import '../services/transaction_service.dart';
 import '../widgets/agrithai_brand.dart';
 import '../utils/listing_price_display.dart';
 import '../widgets/language_menu_button.dart';
+import '../widgets/listing_localized_text.dart';
 import 'create_listing_screen.dart';
 import 'listing_detail_screen.dart';
 
@@ -170,10 +171,11 @@ class _MyListingsScreenState extends State<MyListingsScreen>
       final String sellerId = listing.sellerId.trim();
       if (sellerId.isNotEmpty) {
         try {
-          final existing = await _transactionService.fetchMyTransactionForListing(
-            listingId: listing.listingId,
-            userId: sellerId,
-          );
+          final existing = await _transactionService
+              .fetchMyTransactionForListing(
+                listingId: listing.listingId,
+                userId: sellerId,
+              );
           if (existing == null) {
             await _transactionService.createManualSaleTransaction(
               listingId: listing.listingId,
@@ -309,7 +311,9 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                           itemCount: listing.images.length,
                           itemBuilder: (context, imageIndex, _) {
                             return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                              ),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: Image.network(
@@ -335,8 +339,7 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                             enableInfiniteScroll: listing.images.length > 1,
                             autoPlay: false,
                             enlargeCenterPage: listing.images.length > 1,
-                            enlargeStrategy:
-                                CenterPageEnlargeStrategy.height,
+                            enlargeStrategy: CenterPageEnlargeStrategy.height,
                           ),
                         ),
                       )
@@ -354,10 +357,9 @@ class _MyListingsScreenState extends State<MyListingsScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      listing.title,
+                    ListingLocalizedTitleText(
+                      listing: listing,
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: AppTextStyles.cardTitle,
                     ),
                     const SizedBox(height: 4),
@@ -501,17 +503,20 @@ class _MyListingsScreenState extends State<MyListingsScreen>
               ],
             ),
           ),
-          body: snapshot.connectionState == ConnectionState.waiting
-              ? const Center(child: CircularProgressIndicator())
-              : TabBarView(
-                  controller: _tabController,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: <Widget>[
-                    _buildTabContent(_filterByTab(listings, 0)),
-                    _buildTabContent(_filterByTab(listings, 1)),
-                    _buildTabContent(_filterByTab(listings, 2)),
-                  ],
-                ),
+          body: SafeArea(
+            top: false,
+            child: snapshot.connectionState == ConnectionState.waiting
+                ? const Center(child: CircularProgressIndicator())
+                : TabBarView(
+                    controller: _tabController,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: <Widget>[
+                      _buildTabContent(_filterByTab(listings, 0)),
+                      _buildTabContent(_filterByTab(listings, 1)),
+                      _buildTabContent(_filterByTab(listings, 2)),
+                    ],
+                  ),
+          ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () async {
               final user = _currentUser;

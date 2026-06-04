@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app_navigator.dart';
@@ -15,6 +16,9 @@ class AppDeepLinkCoordinator {
   StreamSubscription<Uri>? _sub;
 
   void start() {
+    if (kIsWeb) {
+      return;
+    }
     _sub ??= _appLinks.uriLinkStream.listen(_onUri);
   }
 

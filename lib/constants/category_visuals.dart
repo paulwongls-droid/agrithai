@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 /// Icon + accent + optional bundled SVG for each main marketplace category (Thai keys).
 ///
-/// SVGs live under [assets/images/categories/] (MIT Phosphor Icons from phosphor-icons/core).
+/// SVGs live under [assets/images/categories/] (vector art from phosphor-icons/core).
+/// [CategoryVisual.icon] is a Material Icons fallback when no SVG is shown.
 class CategoryVisual {
   const CategoryVisual({
     required this.icon,
@@ -11,7 +11,7 @@ class CategoryVisual {
     this.svgAsset,
   });
 
-  /// Phosphor Regular fallback when no SVG or for default / unknown categories.
+  /// Material Icons fallback when no SVG or for default / unknown categories.
   final IconData icon;
 
   /// Chip border / tint colour (earthy palette).
@@ -23,37 +23,37 @@ class CategoryVisual {
 
 // Natural, differentiated accents (clay, water, foliage, iron, grain, moss).
 const CategoryVisual _categoryLivestock = CategoryVisual(
-  icon: PhosphorIconsRegular.cow,
+  icon: Icons.pets,
   accent: Color(0xFF8D4B3F),
   svgAsset: 'assets/images/categories/livestock.svg',
 );
 
 const CategoryVisual _categoryFish = CategoryVisual(
-  icon: PhosphorIconsRegular.fish,
+  icon: Icons.set_meal,
   accent: Color(0xFF1F6B8A),
   svgAsset: 'assets/images/categories/fish.svg',
 );
 
 const CategoryVisual _categoryCrops = CategoryVisual(
-  icon: PhosphorIconsRegular.plant,
+  icon: Icons.eco,
   accent: Color(0xFF4F8F3A),
   svgAsset: 'assets/images/categories/crops.svg',
 );
 
 const CategoryVisual _categoryMachinery = CategoryVisual(
-  icon: PhosphorIconsRegular.tractor,
+  icon: Icons.agriculture,
   accent: Color(0xFF6E5648),
   svgAsset: 'assets/images/categories/machinery.svg',
 );
 
 const CategoryVisual _categoryInputs = CategoryVisual(
-  icon: PhosphorIconsRegular.package,
+  icon: Icons.inventory_2,
   accent: Color(0xFFA67C2E),
   svgAsset: 'assets/images/categories/inputs.svg',
 );
 
 const CategoryVisual _categoryLand = CategoryVisual(
-  icon: PhosphorIconsRegular.mountains,
+  icon: Icons.landscape,
   accent: Color(0xFF356A52),
   svgAsset: 'assets/images/categories/land.svg',
 );
@@ -75,7 +75,7 @@ const Map<String, CategoryVisual> _mainCategoryVisuals =
     };
 
 const CategoryVisual _categoryDefault = CategoryVisual(
-  icon: PhosphorIconsRegular.tag,
+  icon: Icons.category,
   accent: Color(0xFF5F6368),
   svgAsset: null,
 );

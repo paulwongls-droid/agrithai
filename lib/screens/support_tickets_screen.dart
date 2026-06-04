@@ -52,51 +52,54 @@ class SupportTicketsScreen extends StatelessWidget {
               icon: const Icon(Icons.add_comment_outlined),
               label: Text(AppText.t(context, 'ติดต่อใหม่', 'New request')),
             ),
-      body: user == null
-          ? Center(
-              child: Text(
-                AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.'),
-              ),
-            )
-          : StreamBuilder<List<SupportTicketModel>>(
-              stream: supportService.watchMyTickets(userId: user.uid),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting &&
-                    !snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final List<SupportTicketModel> tickets =
-                    snapshot.data ?? const <SupportTicketModel>[];
-                if (tickets.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        AppText.t(
-                          context,
-                          'ยังไม่มีคำขอสนับสนุน\nแตะปุ่มด้านล่างเพื่อติดต่อทีมงาน',
-                          'No support requests yet.\nTap the button to contact us.',
-                        ),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.grey.shade700,
-                          height: 1.4,
+      body: SafeArea(
+        top: false,
+        child: user == null
+            ? Center(
+                child: Text(
+                  AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.'),
+                ),
+              )
+            : StreamBuilder<List<SupportTicketModel>>(
+                stream: supportService.watchMyTickets(userId: user.uid),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting &&
+                      !snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final List<SupportTicketModel> tickets =
+                      snapshot.data ?? const <SupportTicketModel>[];
+                  if (tickets.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          AppText.t(
+                            context,
+                            'ยังไม่มีคำขอสนับสนุน\nแตะปุ่มด้านล่างเพื่อติดต่อทีมงาน',
+                            'No support requests yet.\nTap the button to contact us.',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.grey.shade700,
+                            height: 1.4,
+                          ),
                         ),
                       ),
-                    ),
+                    );
+                  }
+                  return ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                    itemCount: tickets.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final SupportTicketModel t = tickets[index];
+                      return _TicketTile(ticket: t);
+                    },
                   );
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-                  itemCount: tickets.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final SupportTicketModel t = tickets[index];
-                    return _TicketTile(ticket: t);
-                  },
-                );
-              },
-            ),
+                },
+              ),
+      ),
     );
   }
 }
@@ -169,8 +172,10 @@ class _TicketTile extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: _statusColor().withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
