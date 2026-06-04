@@ -1,5 +1,5 @@
-import 'dart:io';
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,6 +12,7 @@ import '../models/listing_model.dart';
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
 import '../services/listing_service.dart';
+import '../services/listing_translation_service.dart';
 import '../services/storage_service.dart';
 import '../utils/image_upload_preprocess.dart';
 import '../widgets/agrithai_brand.dart';
@@ -52,11 +53,12 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
   String? _selectedProvince;
   String? _selectedAmphoe;
   String? _selectedRegion;
+
   /// When true, saved [ListingModel.priceUnit] is [negotiablePriceUnitThai] (offers enabled).
   bool _listingNegotiable = false;
   bool _autoDeductEnabled = false;
 
-  final List<File> _pickedImages = <File>[];
+  final List<Uint8List> _pickedImages = <Uint8List>[];
   final List<String> _existingImageUrls = <String>[];
   bool _isSaving = false;
   String? _saveStatusMessage;
@@ -176,10 +178,10 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         );
         return;
       }
-      final List<File> toAdd = <File>[];
+      final List<Uint8List> toAdd = <Uint8List>[];
       for (final XFile x in files.take(remaining)) {
-        final File raw = File(x.path);
-        toAdd.add(await preprocessListingPhoto(raw));
+        final Uint8List raw = await x.readAsBytes();
+        toAdd.add(await preprocessListingPhotoBytes(raw));
       }
       if (!mounted) return;
       setState(() => _pickedImages.addAll(toAdd));
@@ -236,6 +238,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
   }
 
   Future<void> _submit() async {
+    final String listingContentLocale = AppText.isThai(context) ? 'th' : 'en';
     final UserModel? user = _user;
     if (user == null) {
       _showSnack(
@@ -274,8 +277,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       return;
     }
 
-    final double price =
-        double.tryParse(_priceController.text.trim()) ?? 0.0;
+    final double price = double.tryParse(_priceController.text.trim()) ?? 0.0;
     final double quantity =
         double.tryParse(_quantityController.text.trim()) ?? 0.0;
     if (quantity <= 0) {
@@ -314,8 +316,9 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       return;
     }
 
-    final String resolvedPriceUnit =
-        _listingNegotiable ? negotiablePriceUnitThai : (_selectedPriceUnit ?? '');
+    final String resolvedPriceUnit = _listingNegotiable
+        ? negotiablePriceUnitThai
+        : (_selectedPriceUnit ?? '');
     final String? quantityUnit = _selectedQuantityUnit;
     if (!_listingNegotiable &&
         (resolvedPriceUnit.isEmpty ||
@@ -399,7 +402,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
     try {
       final List<String> imageUrls = <String>[..._existingImageUrls];
 
-      for (final File file in _pickedImages) {
+      for (final Uint8List bytes in _pickedImages) {
         if (imageUrls.length >= 3) break;
         if (mounted) {
           setState(() {
@@ -410,8 +413,8 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
             );
           });
         }
-        final String? url = await _storageService.uploadListingImage(
-          file,
+        final String? url = await _storageService.uploadListingImageBytes(
+          bytes,
           listingId,
         );
         if (url == null) {
@@ -440,16 +443,44 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
           );
         });
       }
+      final String trimmedTitle = _titleController.text.trim();
+      final String trimmedDesc = _descriptionController.text.trim();
+      final bool listingCopyChanged =
+          _editingListing == null ||
+          _editingListing!.title.trim() != trimmedTitle ||
+          _editingListing!.description.trim() != trimmedDesc;
+
+      // When editing, keep the original seller identity even if an admin is
+      // performing the edit from their own account.
+      final ListingModel? base = _editingListing;
+      final String resolvedSellerId = base?.sellerId ?? user.uid;
+      final String resolvedSellerName = base?.sellerName ?? user.displayName;
+      final String resolvedSellerPhone = base?.sellerPhone ?? user.phone;
+      final String resolvedSellerLine = base?.sellerLine ?? _sellerLineController.text.trim();
+
       final ListingModel listing = ListingModel(
         listingId: listingId,
-        sellerId: user.uid,
-        sellerName: user.displayName,
-        sellerPhone: user.phone,
-        sellerLine: _sellerLineController.text.trim(),
+        sellerId: resolvedSellerId,
+        sellerName: resolvedSellerName,
+        sellerPhone: resolvedSellerPhone,
+        sellerLine: resolvedSellerLine,
         category: _selectedCategory!,
         subCategory: _selectedSubCategory ?? '',
-        title: _titleController.text.trim(),
-        description: _descriptionController.text.trim(),
+        contentLocale: listingContentLocale,
+        title: trimmedTitle,
+        description: trimmedDesc,
+        titleTranslated: listingCopyChanged
+            ? ''
+            : (_editingListing?.titleTranslated ?? ''),
+        descriptionTranslated: listingCopyChanged
+            ? ''
+            : (_editingListing?.descriptionTranslated ?? ''),
+        titleSourceLocale: listingCopyChanged
+            ? ''
+            : (_editingListing?.titleSourceLocale ?? ''),
+        descriptionSourceLocale: listingCopyChanged
+            ? ''
+            : (_editingListing?.descriptionSourceLocale ?? ''),
         price: price,
         priceUnit: resolvedPriceUnit,
         quantity: quantity,
@@ -469,21 +500,26 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       );
 
       final String? createdId = _editingListing == null
-          ? await _listingService
-                .createListing(listing)
-                .timeout(_uiSaveTimeout)
+          ? await _listingService.createListing(listing).timeout(_uiSaveTimeout)
           : ((await _listingService
-                      .updateListing(listing)
-                      .timeout(_uiSaveTimeout)) ==
-                  true
-              ? listing.listingId
-              : null);
+                        .updateListing(
+                          listing,
+                          clearMachineTranslations: listingCopyChanged,
+                        )
+                        .timeout(_uiSaveTimeout)) ==
+                    true
+                ? listing.listingId
+                : null);
 
       if (!mounted) return;
       final bool recoveredAfterUiTimeout =
           createdId == null && await _verifySavedAfterUiTimeout(listing);
-      final String? finalListingId =
-          recoveredAfterUiTimeout ? listing.listingId : createdId;
+      // Re-check: _verifySavedAfterUiTimeout awaits a Firestore probe so the
+      // widget may have been disposed in the meantime.
+      if (!mounted) return;
+      final String? finalListingId = recoveredAfterUiTimeout
+          ? listing.listingId
+          : createdId;
       if (finalListingId == null) {
         final String detail =
             _listingService.lastWriteErrorDetail ?? 'Unknown write error.';
@@ -496,6 +532,8 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         );
         return;
       }
+
+      ListingTranslationService.requestSyncAfterSave(finalListingId);
 
       _showSnack(
         recoveredAfterUiTimeout
@@ -534,12 +572,13 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       });
       final ListingModel probe = ListingModel(
         listingId: listingId,
-        sellerId: _user?.uid ?? '',
-        sellerName: _user?.displayName ?? '',
-        sellerPhone: _user?.phone ?? '',
-        sellerLine: _sellerLineController.text.trim(),
+        sellerId: _editingListing?.sellerId ?? (_user?.uid ?? ''),
+        sellerName: _editingListing?.sellerName ?? (_user?.displayName ?? ''),
+        sellerPhone: _editingListing?.sellerPhone ?? (_user?.phone ?? ''),
+        sellerLine: _editingListing?.sellerLine ?? _sellerLineController.text.trim(),
         category: _selectedCategory ?? '',
         subCategory: _selectedSubCategory ?? '',
+        contentLocale: listingContentLocale,
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
         price: double.tryParse(_priceController.text.trim()) ?? 0.0,
@@ -564,6 +603,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
       final bool recovered = await _verifySavedAfterUiTimeout(probe);
       if (!mounted) return;
       if (recovered) {
+        ListingTranslationService.requestSyncAfterSave(listingId);
         _showSnack(
           AppText.t(
             context,
@@ -662,559 +702,580 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
           ),
         ],
       ),
-      body: user == null
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryTint06,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      AppText.t(
-                        context,
-                        'กรอกข้อมูลให้ครบเพื่อให้ผู้ซื้อค้นหาและติดต่อคุณได้ง่ายขึ้น',
-                        'Complete all details so buyers can find and contact you more easily.',
-                      ),
-                      style: AppTextStyles.sectionBody,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Card(
-                    child: Padding(
+      body: SafeArea(
+        top: false,
+        child: user == null
+            ? const Center(child: CircularProgressIndicator())
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Container(
                       padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              AppText.t(
-                                context,
-                                'รูปสินค้า (สูงสุด 3 รูป)',
-                                'Product images (max 3)',
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryTint06,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        AppText.t(
+                          context,
+                          'กรอกข้อมูลให้ครบเพื่อให้ผู้ซื้อค้นหาและติดต่อคุณได้ง่ายขึ้น',
+                          'Complete all details so buyers can find and contact you more easily.',
+                        ),
+                        style: AppTextStyles.sectionBody,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                AppText.t(
+                                  context,
+                                  'รูปสินค้า (สูงสุด 3 รูป)',
+                                  'Product images (max 3)',
+                                ),
+                                style: Theme.of(context).textTheme.titleSmall,
                               ),
-                              style: Theme.of(context).textTheme.titleSmall,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed:
-                                (_isSaving ||
-                                    (_pickedImages.length +
-                                            _existingImageUrls.length) >=
-                                        3)
-                                ? null
-                                : _pickImages,
-                            icon: const Icon(
-                              Icons.add_photo_alternate_outlined,
-                            ),
-                            label: Text(
-                              _pickedImages.isEmpty &&
-                                      _existingImageUrls.isEmpty
-                                  ? AppText.t(
-                                      context,
-                                      'เลือกรูปจากแกลเลอรี',
-                                      'Choose images from gallery',
-                                    )
-                                  : AppText.t(
-                                      context,
-                                      'เพิ่มรูป (${_pickedImages.length + _existingImageUrls.length}/3)',
-                                      'Add images (${_pickedImages.length + _existingImageUrls.length}/3)',
-                                    ),
-                            ),
-                          ),
-                          if (_existingImageUrls.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              height: 88,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _existingImageUrls.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: 8),
-                                itemBuilder: (context, index) {
-                                  return Stack(
-                                    clipBehavior: Clip.none,
-                                    children: <Widget>[
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Image.network(
-                                          _existingImageUrls[index],
-                                          width: 88,
-                                          height: 88,
-                                          fit: BoxFit.cover,
-                                        ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed:
+                                  (_isSaving ||
+                                      (_pickedImages.length +
+                                              _existingImageUrls.length) >=
+                                          3)
+                                  ? null
+                                  : _pickImages,
+                              icon: const Icon(
+                                Icons.add_photo_alternate_outlined,
+                              ),
+                              label: Text(
+                                _pickedImages.isEmpty &&
+                                        _existingImageUrls.isEmpty
+                                    ? AppText.t(
+                                        context,
+                                        'เลือกรูปจากแกลเลอรี',
+                                        'Choose images from gallery',
+                                      )
+                                    : AppText.t(
+                                        context,
+                                        'เพิ่มรูป (${_pickedImages.length + _existingImageUrls.length}/3)',
+                                        'Add images (${_pickedImages.length + _existingImageUrls.length}/3)',
                                       ),
-                                      Positioned(
-                                        top: -4,
-                                        right: -4,
-                                        child: Material(
-                                          color: Colors.black54,
-                                          shape: const CircleBorder(),
-                                          child: InkWell(
-                                            customBorder: const CircleBorder(),
-                                            onTap: _isSaving
-                                                ? null
-                                                : () => _removeExistingImage(
-                                                    index,
-                                                  ),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(4),
-                                              child: Icon(
-                                                Icons.close,
-                                                size: 18,
-                                                color: Colors.white,
+                              ),
+                            ),
+                            if (_existingImageUrls.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                height: 88,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: _existingImageUrls.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, index) {
+                                    return Stack(
+                                      clipBehavior: Clip.none,
+                                      children: <Widget>[
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: Image.network(
+                                            _existingImageUrls[index],
+                                            width: 88,
+                                            height: 88,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          top: -4,
+                                          right: -4,
+                                          child: Material(
+                                            color: Colors.black54,
+                                            shape: const CircleBorder(),
+                                            child: InkWell(
+                                              customBorder:
+                                                  const CircleBorder(),
+                                              onTap: _isSaving
+                                                  ? null
+                                                  : () => _removeExistingImage(
+                                                      index,
+                                                    ),
+                                              child: const Padding(
+                                                padding: EdgeInsets.all(4),
+                                                child: Icon(
+                                                  Icons.close,
+                                                  size: 18,
+                                                  color: Colors.white,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  );
-                                },
+                                      ],
+                                    );
+                                  },
+                                ),
                               ),
-                            ),
-                          ],
-                          if (_pickedImages.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              height: 88,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _pickedImages.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: 8),
-                                itemBuilder: (context, index) {
-                                  return Stack(
-                                    clipBehavior: Clip.none,
-                                    children: <Widget>[
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Image.file(
-                                          _pickedImages[index],
-                                          width: 88,
-                                          height: 88,
-                                          fit: BoxFit.cover,
+                            ],
+                            if (_pickedImages.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                height: 88,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: _pickedImages.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, index) {
+                                    return Stack(
+                                      clipBehavior: Clip.none,
+                                      children: <Widget>[
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: Image.memory(
+                                            _pickedImages[index],
+                                            width: 88,
+                                            height: 88,
+                                            fit: BoxFit.cover,
+                                          ),
                                         ),
-                                      ),
-                                      Positioned(
-                                        top: -4,
-                                        right: -4,
-                                        child: Material(
-                                          color: Colors.black54,
-                                          shape: const CircleBorder(),
-                                          child: InkWell(
-                                            customBorder: const CircleBorder(),
-                                            onTap: _isSaving
-                                                ? null
-                                                : () => _removeImage(index),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(4),
-                                              child: Icon(
-                                                Icons.close,
-                                                size: 18,
-                                                color: Colors.white,
+                                        Positioned(
+                                          top: -4,
+                                          right: -4,
+                                          child: Material(
+                                            color: Colors.black54,
+                                            shape: const CircleBorder(),
+                                            child: InkWell(
+                                              customBorder:
+                                                  const CircleBorder(),
+                                              onTap: _isSaving
+                                                  ? null
+                                                  : () => _removeImage(index),
+                                              child: const Padding(
+                                                padding: EdgeInsets.all(4),
+                                                child: Icon(
+                                                  Icons.close,
+                                                  size: 18,
+                                                  color: Colors.white,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  );
-                                },
+                                      ],
+                                    );
+                                  },
+                                ),
                               ),
-                            ),
-                          ],
-                          const SizedBox(height: 18),
-                          AppDropdownField<String>(
-                            value: _selectedCategory,
-                            labelText: AppText.t(
-                              context,
-                              'หมวดหมู่ *',
-                              'Category *',
-                            ),
-                            items: listingMainCategories
-                                .map(
-                                  (String c) => DropdownMenuItem<String>(
-                                    value: c,
-                                    child: Text(categoryLabel(context, c)),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (String? value) {
-                              setState(() {
-                                _selectedCategory = value;
-                                _selectedSubCategory = null;
-                                _selectedPriceUnit = coercePriceUnitForCategory(
-                                  value,
-                                  null,
-                                );
-                              });
-                            },
-                          ),
-                          if (_selectedCategory != null &&
-                              subOptions.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 12),
+                            ],
+                            const SizedBox(height: 18),
                             AppDropdownField<String>(
-                              value: _selectedSubCategory,
+                              value: _selectedCategory,
                               labelText: AppText.t(
                                 context,
-                                'หมวดย่อย *',
-                                'Subcategory *',
+                                'หมวดหมู่ *',
+                                'Category *',
                               ),
-                              items: subOptions
+                              items: listingMainCategories
                                   .map(
-                                    (String s) => DropdownMenuItem<String>(
-                                      value: s,
-                                      child: Text(subCategoryLabel(context, s)),
+                                    (String c) => DropdownMenuItem<String>(
+                                      value: c,
+                                      child: Text(categoryLabel(context, c)),
                                     ),
                                   )
                                   .toList(),
                               onChanged: (String? value) {
                                 setState(() {
-                                  _selectedSubCategory = value;
+                                  _selectedCategory = value;
+                                  _selectedSubCategory = null;
+                                  _selectedPriceUnit =
+                                      coercePriceUnitForCategory(value, null);
                                 });
                               },
                             ),
-                          ],
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _titleController,
-                            labelText: AppText.t(
-                              context,
-                              'ชื่อประกาศตลาด *',
-                              'Market listing title *',
+                            if (_selectedCategory != null &&
+                                subOptions.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 12),
+                              AppDropdownField<String>(
+                                value: _selectedSubCategory,
+                                labelText: AppText.t(
+                                  context,
+                                  'หมวดย่อย *',
+                                  'Subcategory *',
+                                ),
+                                items: subOptions
+                                    .map(
+                                      (String s) => DropdownMenuItem<String>(
+                                        value: s,
+                                        child: Text(
+                                          subCategoryLabel(context, s),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (String? value) {
+                                  setState(() {
+                                    _selectedSubCategory = value;
+                                  });
+                                },
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            AppTextField(
+                              controller: _titleController,
+                              labelText: AppText.t(
+                                context,
+                                'ชื่อประกาศตลาด *',
+                                'Market listing title *',
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _descriptionController,
-                            labelText: AppText.t(
-                              context,
-                              'รายละเอียดสินค้าที่ขาย',
-                              'Description on item to sell',
+                            const SizedBox(height: 12),
+                            AppTextField(
+                              controller: _descriptionController,
+                              labelText: AppText.t(
+                                context,
+                                'รายละเอียดสินค้าที่ขาย',
+                                'Description on item to sell',
+                              ),
+                              maxLines: 5,
                             ),
-                            maxLines: 5,
-                          ),
-                          const SizedBox(height: 12),
-                          AppDropdownField<String>(
-                            value: _listingNegotiable
-                                ? _pricingModeNegotiable
-                                : _pricingModeFixed,
-                            labelText: AppText.t(
-                              context,
-                              'ราคาคงที่ / ต่อรองได้ *',
-                              'Fixed / negotiable price *',
-                            ),
-                            selectedItemBuilder: (BuildContext ctx) {
-                              return <Widget>[
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
+                            const SizedBox(height: 12),
+                            AppDropdownField<String>(
+                              value: _listingNegotiable
+                                  ? _pricingModeNegotiable
+                                  : _pricingModeFixed,
+                              labelText: AppText.t(
+                                context,
+                                'ราคาคงที่ / ต่อรองได้ *',
+                                'Fixed / negotiable price *',
+                              ),
+                              selectedItemBuilder: (BuildContext ctx) {
+                                return <Widget>[
+                                  Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Text(
+                                      AppText.t(
+                                        ctx,
+                                        'ราคาคงที่',
+                                        'Fixed Price',
+                                      ),
+                                    ),
+                                  ),
+                                  Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Text(
+                                      AppText.t(
+                                        ctx,
+                                        'ราคาต่อรองได้',
+                                        'Negotiable Price',
+                                      ),
+                                    ),
+                                  ),
+                                ];
+                              },
+                              items: <DropdownMenuItem<String>>[
+                                DropdownMenuItem<String>(
+                                  value: _pricingModeFixed,
                                   child: Text(
                                     AppText.t(
-                                      ctx,
+                                      context,
                                       'ราคาคงที่',
                                       'Fixed Price',
                                     ),
                                   ),
                                 ),
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Text(
-                                    AppText.t(
-                                      ctx,
-                                      'ราคาต่อรองได้',
-                                      'Negotiable Price',
+                                DropdownMenuItem<String>(
+                                  value: _pricingModeNegotiable,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Text(
+                                          AppText.t(
+                                            context,
+                                            'ราคาต่อรองได้',
+                                            'Negotiable Price',
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          AppText.t(
+                                            context,
+                                            '(จำกัดส่วนลดได้ไม่เกิน 20% จากราคาที่ระบุ)',
+                                            '(Limited to 20% discount on listed price.)',
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            height: 1.25,
+                                            color: Colors.grey.shade700,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                              ];
-                            },
-                            items: <DropdownMenuItem<String>>[
-                              DropdownMenuItem<String>(
-                                value: _pricingModeFixed,
-                                child: Text(
-                                  AppText.t(
-                                    context,
-                                    'ราคาคงที่',
-                                    'Fixed Price',
-                                  ),
+                              ],
+                              onChanged: (String? value) {
+                                if (value == null) return;
+                                setState(() {
+                                  _listingNegotiable =
+                                      value == _pricingModeNegotiable;
+                                  if (_listingNegotiable) {
+                                    _autoDeductEnabled = false;
+                                  }
+                                  if (!_listingNegotiable) {
+                                    _selectedPriceUnit =
+                                        coercePriceUnitForCategory(
+                                          _selectedCategory,
+                                          _selectedPriceUnit,
+                                        );
+                                  }
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            if (!_listingNegotiable)
+                              AppDropdownField<String>(
+                                value: _selectedPriceUnit,
+                                labelText: AppText.t(
+                                  context,
+                                  'หน่วยราคา (บาท) *',
+                                  'Price unit (THB) *',
                                 ),
+                                items: priceUnitsForCategory(_selectedCategory)
+                                    .map(
+                                      (String u) => DropdownMenuItem<String>(
+                                        value: u,
+                                        child: Text(priceUnitLabel(context, u)),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (String? value) {
+                                  setState(() => _selectedPriceUnit = value);
+                                },
                               ),
-                              DropdownMenuItem<String>(
-                                value: _pricingModeNegotiable,
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 6),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      Text(
-                                        AppText.t(
-                                          context,
-                                          'ราคาต่อรองได้',
-                                          'Negotiable Price',
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        AppText.t(
-                                          context,
-                                          '(จำกัดส่วนลดได้ไม่เกิน 20% จากราคาที่ระบุ)',
-                                          '(Limited to 20% discount on listed price.)',
-                                        ),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          height: 1.25,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                    ],
+                            if (!_listingNegotiable) const SizedBox(height: 12),
+                            AppTextField(
+                              controller: _priceController,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
                                   ),
-                                ),
-                              ),
-                            ],
-                            onChanged: (String? value) {
-                              if (value == null) return;
-                              setState(() {
-                                _listingNegotiable =
-                                    value == _pricingModeNegotiable;
-                                if (_listingNegotiable) {
-                                  _autoDeductEnabled = false;
-                                }
-                                if (!_listingNegotiable) {
-                                  _selectedPriceUnit =
-                                      coercePriceUnitForCategory(
-                                        _selectedCategory,
-                                        _selectedPriceUnit,
-                                      );
-                                }
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          if (!_listingNegotiable)
-                            AppDropdownField<String>(
-                              value: _selectedPriceUnit,
                               labelText: AppText.t(
                                 context,
-                                'หน่วยราคา (บาท) *',
-                                'Price unit (THB) *',
+                                'รายการราคา (บาท) *',
+                                'List price (THB) *',
                               ),
-                              items: priceUnitsForCategory(_selectedCategory)
+                            ),
+                            const SizedBox(height: 12),
+                            AppDropdownField<String>(
+                              value: _selectedQuantityUnit,
+                              labelText: AppText.t(
+                                context,
+                                'หน่วยของจำนวนที่มี *',
+                                'Quantity available (unit) *',
+                              ),
+                              items: listingQuantityUnitDropdownValues()
                                   .map(
                                     (String u) => DropdownMenuItem<String>(
                                       value: u,
-                                      child: Text(priceUnitLabel(context, u)),
+                                      child: Text(
+                                        quantityUnitLabel(context, u),
+                                      ),
                                     ),
                                   )
                                   .toList(),
                               onChanged: (String? value) {
-                                setState(() => _selectedPriceUnit = value);
+                                setState(() {
+                                  _selectedQuantityUnit = value;
+                                  if (!isListingQuantityUnitCustomChoice(
+                                    value,
+                                  )) {
+                                    _customQuantityUnitController.clear();
+                                  }
+                                });
                               },
                             ),
-                          if (!_listingNegotiable) const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _priceController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            labelText: AppText.t(
-                              context,
-                              'รายการราคา (บาท) *',
-                              'List price (THB) *',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          AppDropdownField<String>(
-                            value: _selectedQuantityUnit,
-                            labelText: AppText.t(
-                              context,
-                              'หน่วยของจำนวนที่มี *',
-                              'Quantity available (unit) *',
-                            ),
-                            items: listingQuantityUnitDropdownValues()
-                                .map(
-                                  (String u) => DropdownMenuItem<String>(
-                                    value: u,
-                                    child: Text(quantityUnitLabel(context, u)),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (String? value) {
-                              setState(() {
-                                _selectedQuantityUnit = value;
-                                if (!isListingQuantityUnitCustomChoice(value)) {
-                                  _customQuantityUnitController.clear();
-                                }
-                              });
-                            },
-                          ),
-                          if (isListingQuantityUnitCustomChoice(
-                            _selectedQuantityUnit,
-                          )) ...<Widget>[
+                            if (isListingQuantityUnitCustomChoice(
+                              _selectedQuantityUnit,
+                            )) ...<Widget>[
+                              const SizedBox(height: 12),
+                              AppTextField(
+                                controller: _customQuantityUnitController,
+                                labelText: AppText.t(
+                                  context,
+                                  'ระบุหน่วยเอง (เช่น ตร.ม. วิ่ง, ต่อเมตร)',
+                                  'Custom unit (e.g. sq.m run, per metre)',
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             AppTextField(
-                              controller: _customQuantityUnitController,
+                              controller: _quantityController,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
                               labelText: AppText.t(
                                 context,
-                                'ระบุหน่วยเอง (เช่น ตร.ม. วิ่ง, ต่อเมตร)',
-                                'Custom unit (e.g. sq.m run, per metre)',
+                                'จำนวนทั้งหมดที่มี *',
+                                'Total quantity available *',
                               ),
                             ),
-                          ],
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _quantityController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            labelText: AppText.t(
-                              context,
-                              'จำนวนทั้งหมดที่มี *',
-                              'Total quantity available *',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            value: _autoDeductEnabled,
-                            onChanged: _listingNegotiable
-                                ? null
-                                : (bool v) => setState(() {
+                            const SizedBox(height: 12),
+                            SwitchListTile.adaptive(
+                              contentPadding: EdgeInsets.zero,
+                              value: _autoDeductEnabled,
+                              onChanged: _listingNegotiable
+                                  ? null
+                                  : (bool v) => setState(() {
                                       _autoDeductEnabled = v;
                                     }),
-                            title: Text(
-                              AppText.t(
-                                context,
-                                'เปิดหักสต็อกอัตโนมัติ (เตรียมรองรับในอนาคต)',
-                                'Enable auto-deduct stock (future feature)',
+                              title: Text(
+                                AppText.t(
+                                  context,
+                                  'เปิดหักสต็อกอัตโนมัติ (เตรียมรองรับในอนาคต)',
+                                  'Enable auto-deduct stock (future feature)',
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            subtitle: Text(
-                              AppText.t(
-                                context,
-                                'เมื่อเปิดใช้งาน หน่วยราคาและหน่วยจำนวนต้องอยู่ประเภทเดียวกัน (น้ำหนัก/จำนวน/พื้นที่)',
-                                'When enabled, price and quantity units must be the same kind (weight/count/area).',
+                              subtitle: Text(
+                                AppText.t(
+                                  context,
+                                  'เมื่อเปิดใช้งาน หน่วยราคาและหน่วยจำนวนต้องอยู่ประเภทเดียวกัน (น้ำหนัก/จำนวน/พื้นที่)',
+                                  'When enabled, price and quantity units must be the same kind (weight/count/area).',
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                          RegionProvinceDistrictSelector(
-                            showRegionSelector: false,
-                            selectedRegion: _selectedRegion,
-                            selectedProvince: _selectedProvince,
-                            selectedAmphoe: _selectedAmphoe,
-                            requiredMark: '*',
-                            regionLabelText: AppText.t(
-                              context,
-                              'ภูมิภาค',
-                              'Region',
-                            ),
-                            provinceLabelText: AppText.t(
-                              context,
-                              'จังหวัด',
-                              'Province',
-                            ),
-                            districtLabelText: amphoeOptions.isEmpty
-                                ? AppText.t(
-                                    context,
-                                    'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
-                                    'District (not available for this province)',
-                                  )
-                                : AppText.t(context, 'อำเภอ', 'District'),
-                            allRegionsLabelText: AppText.t(
-                              context,
-                              'ทุกภูมิภาค',
-                              'All regions',
-                            ),
-                            allProvincesLabelText: AppText.t(
-                              context,
-                              'ทุกจังหวัด',
-                              'All provinces',
-                            ),
-                            onRegionChanged: (String? value) {
-                              setState(() {
-                                _selectedRegion = value;
-                                _selectedProvince = null;
-                                _selectedAmphoe = null;
-                              });
-                            },
-                            onProvinceChanged: (String? value) {
-                              setState(() {
-                                _selectedProvince = value;
-                                _selectedAmphoe = null;
-                                _selectedRegion = regionForProvince(value);
-                              });
-                            },
-                            onAmphoeChanged: (String? value) {
-                              setState(() {
-                                _selectedAmphoe = value;
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          AppTextField(
-                            controller: _sellerLineController,
-                            labelText: AppText.t(
-                              context,
-                              'LINE ID (เติมจากโปรไฟล์ได้ — แก้ไขได้)',
-                              'LINE ID (prefilled from profile when set)',
-                            ),
-                          ),
-                          const SizedBox(height: 22),
-                          if (_isSaving && _saveStatusMessage != null) ...<Widget>[
-                            Text(
-                              _saveStatusMessage!,
-                              textAlign: TextAlign.center,
-                              style: AppTextStyles.listingCaption,
-                            ),
-                            const SizedBox(height: 8),
-                          ],
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.primaryGreen,
-                              foregroundColor: AppColors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            onPressed: _isSaving ? null : _submit,
-                            child: _isSaving
-                                ? const SizedBox(
-                                    height: 22,
-                                    width: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: AppColors.white,
-                                    ),
-                                  )
-                                : Text(
-                                    AppText.t(
+                            const SizedBox(height: 12),
+                            RegionProvinceDistrictSelector(
+                              showRegionSelector: false,
+                              selectedRegion: _selectedRegion,
+                              selectedProvince: _selectedProvince,
+                              selectedAmphoe: _selectedAmphoe,
+                              requiredMark: '*',
+                              regionLabelText: AppText.t(
+                                context,
+                                'ภูมิภาค',
+                                'Region',
+                              ),
+                              provinceLabelText: AppText.t(
+                                context,
+                                'จังหวัด',
+                                'Province',
+                              ),
+                              districtLabelText: amphoeOptions.isEmpty
+                                  ? AppText.t(
                                       context,
-                                      _editingListing == null
-                                          ? 'ลงประกาศ'
-                                          : 'บันทึกการแก้ไข',
-                                      _editingListing == null
-                                          ? 'Create Listing'
-                                          : 'Save Changes',
+                                      'อำเภอ (ยังไม่รองรับจังหวัดนี้)',
+                                      'District (not available for this province)',
+                                    )
+                                  : AppText.t(context, 'อำเภอ', 'District'),
+                              allRegionsLabelText: AppText.t(
+                                context,
+                                'ทุกภูมิภาค',
+                                'All regions',
+                              ),
+                              allProvincesLabelText: AppText.t(
+                                context,
+                                'ทุกจังหวัด',
+                                'All provinces',
+                              ),
+                              onRegionChanged: (String? value) {
+                                setState(() {
+                                  _selectedRegion = value;
+                                  _selectedProvince = null;
+                                  _selectedAmphoe = null;
+                                });
+                              },
+                              onProvinceChanged: (String? value) {
+                                setState(() {
+                                  _selectedProvince = value;
+                                  _selectedAmphoe = null;
+                                  _selectedRegion = regionForProvince(value);
+                                });
+                              },
+                              onAmphoeChanged: (String? value) {
+                                setState(() {
+                                  _selectedAmphoe = value;
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            AppTextField(
+                              controller: _sellerLineController,
+                              labelText: AppText.t(
+                                context,
+                                'LINE ID (เติมจากโปรไฟล์ได้ — แก้ไขได้)',
+                                'LINE ID (prefilled from profile when set)',
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            if (_isSaving &&
+                                _saveStatusMessage != null) ...<Widget>[
+                              Text(
+                                _saveStatusMessage!,
+                                textAlign: TextAlign.center,
+                                style: AppTextStyles.listingCaption,
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.primaryGreen,
+                                foregroundColor: AppColors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                              ),
+                              onPressed: _isSaving ? null : _submit,
+                              child: _isSaving
+                                  ? const SizedBox(
+                                      height: 22,
+                                      width: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.white,
+                                      ),
+                                    )
+                                  : Text(
+                                      AppText.t(
+                                        context,
+                                        _editingListing == null
+                                            ? 'ลงประกาศ'
+                                            : 'บันทึกการแก้ไข',
+                                        _editingListing == null
+                                            ? 'Create Listing'
+                                            : 'Save Changes',
+                                      ),
                                     ),
-                                  ),
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 }

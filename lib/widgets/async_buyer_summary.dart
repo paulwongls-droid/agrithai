@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../constants/feature_flags.dart';
 import '../l10n/app_text.dart';
 
 class _BuyerProfile {
@@ -15,16 +16,22 @@ class _BuyerProfile {
   final int ratingCount;
 }
 
-/// Loads [users]/{buyerId} once for display name and marketplace rating.
+/// Loads [users]/{[buyerId]} once for display name and marketplace rating.
+///
+/// [roleLabelThai] / [roleLabelEnglish] prefix the name (e.g. ผู้ซื้อ/Buyer or ผู้ขาย/Seller).
 class AsyncBuyerSummary extends StatefulWidget {
   const AsyncBuyerSummary({
     super.key,
     required this.buyerId,
     this.starSize = 16,
+    this.roleLabelThai,
+    this.roleLabelEnglish,
   });
 
   final String buyerId;
   final double starSize;
+  final String? roleLabelThai;
+  final String? roleLabelEnglish;
 
   @override
   State<AsyncBuyerSummary> createState() => _AsyncBuyerSummaryState();
@@ -76,10 +83,12 @@ class _AsyncBuyerSummaryState extends State<AsyncBuyerSummary> {
 
   @override
   Widget build(BuildContext context) {
+    final String roleTh = widget.roleLabelThai ?? 'ผู้ซื้อ';
+    final String roleEn = widget.roleLabelEnglish ?? 'Buyer';
     final String id = widget.buyerId.trim();
     if (id.isEmpty) {
       return Text(
-        AppText.t(context, 'ผู้ซื้อ: —', 'Buyer: —'),
+        AppText.t(context, '$roleTh: —', '$roleEn: —'),
         style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
       );
     }
@@ -114,33 +123,35 @@ class _AsyncBuyerSummaryState extends State<AsyncBuyerSummary> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              AppText.t(context, 'ผู้ซื้อ: $name', 'Buyer: $name'),
+              AppText.t(context, '$roleTh: $name', '$roleEn: $name'),
               style: TextStyle(
                 fontSize: 12,
                 color: Colors.grey.shade700,
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: 4),
-            Row(
-              children: <Widget>[
-                Icon(
-                  Icons.star_rounded,
-                  size: widget.starSize,
-                  color: Colors.amber,
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    ratingCaption,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade800,
+            if (AppFeatureFlags.ratingsEnabled) ...<Widget>[
+              const SizedBox(height: 4),
+              Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.star_rounded,
+                    size: widget.starSize,
+                    color: Colors.amber,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      ratingCaption,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ],
         );
       },

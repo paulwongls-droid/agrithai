@@ -84,120 +84,128 @@ class _AdminSupportInboxScreenState extends State<AdminSupportInboxScreen> {
           ),
         ],
       ),
-      body: _checking
-          ? const Center(child: CircularProgressIndicator())
-          : !_allowed
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  AppText.t(
-                    context,
-                    'บัญชีนี้ไม่มีสิทธิ์แอดมิน (ต้องตั้ง custom claim admin ใน Firebase)',
-                    'This account is not an admin (set the Firebase custom claim admin).',
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: SegmentedButton<_InboxFilter>(
-                    segments: <ButtonSegment<_InboxFilter>>[
-                      ButtonSegment<_InboxFilter>(
-                        value: _InboxFilter.open,
-                        label: Text(AppText.t(context, 'เปิด', 'Open')),
-                      ),
-                      ButtonSegment<_InboxFilter>(
-                        value: _InboxFilter.replied,
-                        label: Text(AppText.t(context, 'ตอบแล้ว', 'Replied')),
-                      ),
-                      ButtonSegment<_InboxFilter>(
-                        value: _InboxFilter.closed,
-                        label: Text(AppText.t(context, 'ปิดแล้ว', 'Closed')),
-                      ),
-                      ButtonSegment<_InboxFilter>(
-                        value: _InboxFilter.all,
-                        label: Text(AppText.t(context, 'ทั้งหมด', 'All')),
-                      ),
-                    ],
-                    selected: <_InboxFilter>{_filter},
-                    onSelectionChanged: (Set<_InboxFilter> next) {
-                      setState(() => _filter = next.first);
-                    },
+      body: SafeArea(
+        top: false,
+        child: _checking
+            ? const Center(child: CircularProgressIndicator())
+            : !_allowed
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    AppText.t(
+                      context,
+                      'บัญชีนี้ไม่มีสิทธิ์แอดมิน (ต้องตั้ง custom claim admin ใน Firebase)',
+                      'This account is not an admin (set the Firebase custom claim admin).',
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
-                Expanded(
-                  child: StreamBuilder<List<SupportTicketModel>>(
-                    stream: _streamForFilter(),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting &&
-                          !snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      final List<SupportTicketModel> tickets =
-                          snapshot.data ?? const <SupportTicketModel>[];
-                      if (tickets.isEmpty) {
-                        return Center(
-                          child: Text(
-                            AppText.t(
-                              context,
-                              'ไม่มีคำขอในหมวดนี้',
-                              'No tickets in this view.',
-                            ),
-                          ),
-                        );
-                      }
-                      final String locale =
-                          AppText.isThai(context) ? 'th' : 'en';
-                      return ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                        itemCount: tickets.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final SupportTicketModel t = tickets[index];
-                          final DateTime? updated = t.updatedAt ?? t.createdAt;
-                          final String when = updated != null
-                              ? DateFormat(
-                                  'd MMM yyyy, HH:mm',
-                                  locale,
-                                ).format(updated)
-                              : '-';
-                          return Card(
-                            child: ListTile(
-                              title: Text(
-                                t.subject,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: SegmentedButton<_InboxFilter>(
+                      segments: <ButtonSegment<_InboxFilter>>[
+                        ButtonSegment<_InboxFilter>(
+                          value: _InboxFilter.open,
+                          label: Text(AppText.t(context, 'เปิด', 'Open')),
+                        ),
+                        ButtonSegment<_InboxFilter>(
+                          value: _InboxFilter.replied,
+                          label: Text(AppText.t(context, 'ตอบแล้ว', 'Replied')),
+                        ),
+                        ButtonSegment<_InboxFilter>(
+                          value: _InboxFilter.closed,
+                          label: Text(AppText.t(context, 'ปิดแล้ว', 'Closed')),
+                        ),
+                        ButtonSegment<_InboxFilter>(
+                          value: _InboxFilter.all,
+                          label: Text(AppText.t(context, 'ทั้งหมด', 'All')),
+                        ),
+                      ],
+                      selected: <_InboxFilter>{_filter},
+                      onSelectionChanged: (Set<_InboxFilter> next) {
+                        setState(() => _filter = next.first);
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: StreamBuilder<List<SupportTicketModel>>(
+                      stream: _streamForFilter(),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                                ConnectionState.waiting &&
+                            !snapshot.hasData) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        final List<SupportTicketModel> tickets =
+                            snapshot.data ?? const <SupportTicketModel>[];
+                        if (tickets.isEmpty) {
+                          return Center(
+                            child: Text(
+                              AppText.t(
+                                context,
+                                'ไม่มีคำขอในหมวดนี้',
+                                'No tickets in this view.',
                               ),
-                              subtitle: Text(
-                                '${supportTicketCategoryLabel(context, t.category)} · $when\n${AppText.t(context, 'ผู้ใช้', 'User')}: ${t.createdBy}',
-                                maxLines: 3,
-                              ),
-                              isThreeLine: true,
-                              trailing: _StatusDot(status: t.status),
-                              onTap: () {
-                                Navigator.of(context).push<void>(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => SupportTicketThreadScreen(
-                                      ticketId: t.ticketId,
-                                      forceAdmin: true,
-                                    ),
-                                  ),
-                                );
-                              },
                             ),
                           );
-                        },
-                      );
-                    },
+                        }
+                        final String locale = AppText.isThai(context)
+                            ? 'th'
+                            : 'en';
+                        return ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                          itemCount: tickets.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final SupportTicketModel t = tickets[index];
+                            final DateTime? updated =
+                                t.updatedAt ?? t.createdAt;
+                            final String when = updated != null
+                                ? DateFormat(
+                                    'd MMM yyyy, HH:mm',
+                                    locale,
+                                  ).format(updated)
+                                : '-';
+                            return Card(
+                              child: ListTile(
+                                title: Text(
+                                  t.subject,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  '${supportTicketCategoryLabel(context, t.category)} · $when\n${AppText.t(context, 'ผู้ใช้', 'User')}: ${t.createdBy}',
+                                  maxLines: 3,
+                                ),
+                                isThreeLine: true,
+                                trailing: _StatusDot(status: t.status),
+                                onTap: () {
+                                  Navigator.of(context).push<void>(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => SupportTicketThreadScreen(
+                                        ticketId: t.ticketId,
+                                        forceAdmin: true,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 }

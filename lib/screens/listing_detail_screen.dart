@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/app_colors.dart';
+import '../constants/feature_flags.dart';
 import '../constants/category_visuals.dart';
 import '../constants/listing_categories.dart';
 import '../l10n/app_text.dart';
@@ -18,6 +19,8 @@ import '../services/offer_seller_actions.dart';
 import '../services/offer_create_result.dart';
 import '../services/offer_service.dart';
 import '../services/transaction_service.dart';
+import '../services/admin_claim_service.dart';
+import '../services/admin_user_management_service.dart';
 import 'create_listing_screen.dart';
 import 'conversation_thread_screen.dart';
 import 'transaction_detail_screen.dart';
@@ -25,9 +28,11 @@ import '../widgets/async_buyer_summary.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/agrithai_brand.dart';
 import '../widgets/language_menu_button.dart';
+import '../widgets/listing_localized_text.dart';
 import '../widgets/localized_location_widgets.dart';
 import '../utils/listing_price_display.dart';
 import '../utils/listing_share.dart';
+import '../utils/thai_phone.dart';
 
 class ListingDetailScreen extends StatefulWidget {
   const ListingDetailScreen({super.key, required this.listingId});
@@ -46,6 +51,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
   final ConversationService _conversationService = ConversationService();
   final TransactionService _transactionService = TransactionService();
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final AdminClaimService _adminClaimService = AdminClaimService();
+  final AdminUserManagementService _adminUserManagementService =
+      AdminUserManagementService();
+
   /// Carousel page for dots only — must not call [setState] here: parent
   /// rebuild runs [CarouselSlider.didUpdateWidget], which recreates [PageController]
   /// and breaks horizontal swipes.
@@ -53,11 +62,27 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
   final TextEditingController _offerComposer = TextEditingController();
   bool _submittingOffer = false;
   bool _respondingOffer = false;
+  bool _checkingAdmin = false;
+  bool _isAdmin = false;
 
   @override
   void initState() {
     super.initState();
     _listingService.incrementViewCount(widget.listingId);
+    _resolveAdmin();
+  }
+
+  Future<void> _resolveAdmin() async {
+    if (_checkingAdmin) return;
+    _checkingAdmin = true;
+    try {
+      final bool admin = await _adminClaimService.userIsSupportAdmin();
+      if (mounted) setState(() => _isAdmin = admin);
+    } catch (_) {
+      if (mounted) setState(() => _isAdmin = false);
+    } finally {
+      _checkingAdmin = false;
+    }
   }
 
   @override
@@ -79,6 +104,19 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     if (dateTime == null) return '-';
     final String locale = AppText.isThai(context) ? 'th' : 'en';
     return DateFormat('d MMM yyyy', locale).format(dateTime);
+  }
+
+  /// Prefer live profile [displayName], then denormalized [listing.sellerName].
+  String _resolvedSellerDisplayName({
+    required Map<String, dynamic>? sellerProfile,
+    required ListingModel listing,
+  }) {
+    final String fromProfile =
+        (sellerProfile?['displayName'] as String?)?.trim() ?? '';
+    if (fromProfile.isNotEmpty) return fromProfile;
+    final String fromListing = listing.sellerName.trim();
+    if (fromListing.isNotEmpty) return fromListing;
+    return AppText.t(context, 'ไม่ระบุชื่อ', 'Name not set');
   }
 
   bool _isExpired(ListingModel listing) {
@@ -103,26 +141,46 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     return AppColors.primaryGreen;
   }
 
+  /// [wa.me](https://wa.me) expects digits only, country code, no leading + or 00.
+  String? _whatsappDigitsFromSellerPhone(String raw) {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final String? thaiE164 = formatThaiMobileToE164(trimmed);
+    if (thaiE164 != null) {
+      return thaiE164.replaceFirst(RegExp(r'^\+'), '');
+    }
+    final String digitsOnly = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digitsOnly.isEmpty) return null;
+    if (digitsOnly.startsWith('0') && digitsOnly.length >= 10) {
+      return '66${digitsOnly.substring(1)}';
+    }
+    if (digitsOnly.length >= 8 && digitsOnly.length <= 15) {
+      return digitsOnly;
+    }
+    return null;
+  }
+
+  Future<bool> _launchExternal(Uri uri) async {
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _openContact(ListingModel listing) async {
     if (listing.sellerLine.trim().isNotEmpty) {
       final String lineId = listing.sellerLine.trim().replaceFirst('@', '');
       final Uri lineUri = Uri.parse('line://ti/p/~$lineId');
-      if (await canLaunchUrl(lineUri)) {
-        await launchUrl(lineUri, mode: LaunchMode.externalApplication);
-        return;
-      }
+      if (await _launchExternal(lineUri)) return;
       final Uri lineWebUri = Uri.parse('https://line.me/ti/p/~$lineId');
-      if (await canLaunchUrl(lineWebUri)) {
-        await launchUrl(lineWebUri, mode: LaunchMode.externalApplication);
-        return;
-      }
+      if (await _launchExternal(lineWebUri)) return;
     }
 
-    final String phoneDigits = listing.sellerPhone.replaceAll(
-      RegExp(r'[^0-9]'),
-      '',
+    final String? phoneDigits = _whatsappDigitsFromSellerPhone(
+      listing.sellerPhone,
     );
-    if (phoneDigits.isEmpty) {
+    if (phoneDigits == null || phoneDigits.isEmpty) {
       if (!mounted) return;
       _showSnack(
         AppText.t(
@@ -133,11 +191,12 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       );
       return;
     }
-    final Uri whatsappUri = Uri.parse('https://wa.me/$phoneDigits');
-    if (await canLaunchUrl(whatsappUri)) {
-      await launchUrl(whatsappUri, mode: LaunchMode.externalApplication);
-      return;
-    }
+    final Uri whatsappHttps = Uri.parse('https://wa.me/$phoneDigits');
+    if (await _launchExternal(whatsappHttps)) return;
+    final Uri whatsappDeepLink = Uri.parse(
+      'whatsapp://send?phone=$phoneDigits',
+    );
+    if (await _launchExternal(whatsappDeepLink)) return;
     if (!mounted) return;
     _showSnack(
       AppText.t(
@@ -256,7 +315,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       );
       if (!mounted) return;
       if (convo == null) {
-        _showSnack(AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'));
+        _showSnack(
+          AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'),
+        );
         return;
       }
       await Navigator.of(context).push(
@@ -269,7 +330,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       );
     } catch (_) {
       if (!mounted) return;
-      _showSnack(AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'));
+      _showSnack(
+        AppText.t(context, 'เปิดแชทไม่สำเร็จ', 'Could not open chat.'),
+      );
     }
   }
 
@@ -291,12 +354,13 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
     final String raw = _offerComposer.text.trim().replaceAll(',', '');
     final double? amount = double.tryParse(raw);
     if (amount == null || amount <= 0) {
-      _showSnack(AppText.t(context, 'กรุณากรอกราคาที่ถูกต้อง', 'Enter a valid price.'));
+      _showSnack(
+        AppText.t(context, 'กรุณากรอกราคาที่ถูกต้อง', 'Enter a valid price.'),
+      );
       return;
     }
     if (isNegotiablePriceUnit(listing.priceUnit) && listing.price > 0) {
-      final double floor =
-          listing.price * negotiableMinimumOfferFraction;
+      final double floor = listing.price * negotiableMinimumOfferFraction;
       if (amount < floor - 1e-9) {
         _showSnack(
           AppText.t(
@@ -369,7 +433,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       }
     } catch (_) {
       if (!mounted) return;
-      _showSnack(AppText.t(context, 'ส่งข้อเสนอไม่สำเร็จ', 'Could not send offer.'));
+      _showSnack(
+        AppText.t(context, 'ส่งข้อเสนอไม่สำเร็จ', 'Could not send offer.'),
+      );
     } finally {
       if (mounted) setState(() => _submittingOffer = false);
     }
@@ -467,7 +533,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       }
     } catch (_) {
       if (!mounted) return;
-      _showSnack(AppText.t(context, 'ส่งคำขอไม่สำเร็จ', 'Could not submit request.'));
+      _showSnack(
+        AppText.t(context, 'ส่งคำขอไม่สำเร็จ', 'Could not submit request.'),
+      );
     } finally {
       if (mounted) setState(() => _submittingOffer = false);
     }
@@ -539,7 +607,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
   Future<void> _sellerMarkAsSold(ListingModel listing) async {
     final User? user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+    if (!_isAdmin && (user == null || user.uid.trim() != listing.sellerId.trim())) {
       _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
       return;
     }
@@ -555,10 +623,11 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       );
       if (ok == true) {
         try {
-          final existing = await _transactionService.fetchMyTransactionForListing(
-            listingId: listing.listingId,
-            userId: listing.sellerId,
-          );
+          final existing = await _transactionService
+              .fetchMyTransactionForListing(
+                listingId: listing.listingId,
+                userId: listing.sellerId,
+              );
           if (existing == null) {
             await _transactionService.createManualSaleTransaction(
               listingId: listing.listingId,
@@ -572,7 +641,11 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       } else {
         if (!mounted) return;
         _showSnack(
-          AppText.t(context, 'เปลี่ยนสถานะไม่สำเร็จ', 'Failed to update status.'),
+          AppText.t(
+            context,
+            'เปลี่ยนสถานะไม่สำเร็จ',
+            'Failed to update status.',
+          ),
         );
       }
     } catch (_) {
@@ -585,7 +658,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
   Future<void> _sellerDeleteListing(ListingModel listing) async {
     final User? user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+    if (!_isAdmin && (user == null || user.uid.trim() != listing.sellerId.trim())) {
       _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
       return;
     }
@@ -624,7 +697,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
         _showSnack(AppText.t(context, 'ลบประกาศแล้ว', 'Listing deleted.'));
         Navigator.of(context).pop();
       } else {
-        _showSnack(AppText.t(context, 'ลบประกาศไม่สำเร็จ', 'Failed to delete.'));
+        _showSnack(
+          AppText.t(context, 'ลบประกาศไม่สำเร็จ', 'Failed to delete.'),
+        );
       }
     } catch (_) {
       if (!mounted) return;
@@ -634,7 +709,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
 
   void _sellerEditListing(ListingModel listing) {
     final User? user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.uid.trim() != listing.sellerId.trim()) {
+    if (!_isAdmin && (user == null || user.uid.trim() != listing.sellerId.trim())) {
       _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
       return;
     }
@@ -645,6 +720,83 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
           arguments: <String, dynamic>{'listing': listing},
         ),
       ),
+    );
+  }
+
+  Future<void> _adminSetSellerDisabled({
+    required String sellerId,
+    required bool disabled,
+  }) async {
+    if (!_isAdmin) {
+      _showSnack(AppText.t(context, 'ไม่มีสิทธิ์', 'Not allowed.'));
+      return;
+    }
+
+    final TextEditingController reasonController = TextEditingController();
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          disabled
+              ? AppText.t(ctx, 'บล็อกผู้ใช้', 'Block user')
+              : AppText.t(ctx, 'ปลดบล็อกผู้ใช้', 'Unblock user'),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text('UID: $sellerId'),
+            if (disabled) ...<Widget>[
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonController,
+                minLines: 1,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: AppText.t(ctx, 'เหตุผล (ไม่บังคับ)', 'Reason (optional)'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppText.t(ctx, 'ยกเลิก', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor:
+                  disabled ? Colors.red.shade700 : AppColors.primaryGreen,
+              foregroundColor: AppColors.white,
+            ),
+            child: Text(
+              disabled ? AppText.t(ctx, 'บล็อก', 'Block') : AppText.t(ctx, 'ปลดบล็อก', 'Unblock'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final bool ok = await _adminUserManagementService.setUserDisabled(
+      uid: sellerId,
+      disabled: disabled,
+      reason: disabled ? reasonController.text.trim() : null,
+    );
+    if (!mounted) return;
+    _showSnack(
+      ok
+          ? (disabled
+                ? AppText.t(context, 'บล็อกบัญชีแล้ว', 'User blocked.')
+                : AppText.t(context, 'ปลดบล็อกแล้ว', 'User unblocked.'))
+          : AppText.t(
+              context,
+              'ทำรายการไม่สำเร็จ (ตรวจสอบสิทธิ์แอดมิน/ฟังก์ชัน)',
+              'Action failed (check admin claim / functions deploy).',
+            ),
     );
   }
 
@@ -663,7 +815,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       _showSnack(AppText.t(context, 'ยกเลิกข้อเสนอแล้ว', 'Offer cancelled.'));
     } catch (_) {
       if (!mounted) return;
-      _showSnack(AppText.t(context, 'ยกเลิกไม่สำเร็จ', 'Could not cancel offer.'));
+      _showSnack(
+        AppText.t(context, 'ยกเลิกไม่สำเร็จ', 'Could not cancel offer.'),
+      );
     } finally {
       if (mounted) setState(() => _respondingOffer = false);
     }
@@ -766,14 +920,16 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
             );
           }
           final OfferModel? offer = snap.data;
-          final bool showComposer =
-              offer == null || !offer.blocksBuyerNewOffer;
+          final bool showComposer = offer == null || !offer.blocksBuyerNewOffer;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.primaryTint06,
                   borderRadius: BorderRadius.circular(12),
@@ -789,10 +945,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                             child: TextField(
                               controller: _offerComposer,
                               keyboardType: TextInputType.number,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                height: 1.2,
-                              ),
+                              style: const TextStyle(fontSize: 15, height: 1.2),
                               decoration: InputDecoration(
                                 prefixText: '฿ ',
                                 prefixStyle: TextStyle(
@@ -826,7 +979,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                           FilledButton(
                             onPressed: _submittingOffer
                                 ? null
-                                : () => _submitOffer(listing: listing, user: user),
+                                : () => _submitOffer(
+                                    listing: listing,
+                                    user: user,
+                                  ),
                             style: FilledButton.styleFrom(
                               backgroundColor: AppColors.primaryGreen,
                               foregroundColor: AppColors.white,
@@ -901,9 +1057,12 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                   OutlinedButton.icon(
                     onPressed: _respondingOffer
                         ? null
-                        : () => _buyerCancelOffer(listing: listing, offer: offer),
+                        : () =>
+                              _buyerCancelOffer(listing: listing, offer: offer),
                     icon: const Icon(Icons.close, size: 18),
-                    label: Text(AppText.t(context, 'ยกเลิกข้อเสนอ', 'Cancel offer')),
+                    label: Text(
+                      AppText.t(context, 'ยกเลิกข้อเสนอ', 'Cancel offer'),
+                    ),
                   ),
                 ],
               ],
@@ -937,7 +1096,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               ),
               if (listing.status != 'sold')
                 OutlinedButton(
-                  onPressed: _respondingOffer ? null : () => _sellerMarkAsSold(listing),
+                  onPressed: _respondingOffer
+                      ? null
+                      : () => _sellerMarkAsSold(listing),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.orange.shade800,
                     side: BorderSide(color: Colors.orange.shade200),
@@ -965,97 +1126,100 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               final List<OfferModel> offers = snap.data ?? const <OfferModel>[];
               if (offers.isEmpty) {
                 return Text(
-                  AppText.t(
-                    context,
-                    'ยังไม่มีข้อเสนอ',
-                    'No offers yet.',
-                  ),
+                  AppText.t(context, 'ยังไม่มีข้อเสนอ', 'No offers yet.'),
                 );
               }
-              final List<OfferModel> deduped =
-                  OfferModel.dedupeByBuyer(offers).take(24).toList();
+              final List<OfferModel> deduped = OfferModel.dedupeByBuyer(
+                offers,
+              ).take(24).toList();
               return Column(
-                children: deduped.map((OfferModel offer) {
-                  final String statusLabel = _sellerOfferStatusLabel(offer);
-                  final bool canRespond =
-                      listing.status != 'sold' && offer.sellerCanRespond;
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.grey.shade200),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '฿${offer.amount.toStringAsFixed(0)} · $statusLabel',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                children: deduped
+                    .map((OfferModel offer) {
+                      final String statusLabel = _sellerOfferStatusLabel(offer);
+                      final bool canRespond =
+                          listing.status != 'sold' && offer.sellerCanRespond;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.grey.shade200),
                         ),
-                        const SizedBox(height: 4),
-                        AsyncBuyerSummary(buyerId: offer.buyerId),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            OutlinedButton.icon(
-                              onPressed: () => _openInAppChat(
-                                listing: listing,
-                                buyerId: offer.buyerId,
-                                sellerId: listing.sellerId,
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.primaryGreen,
-                                side: const BorderSide(
-                                  color: AppColors.primaryGreen,
-                                ),
-                              ),
-                              icon: const Icon(Icons.lock_outline),
-                              label: Text(
-                                AppText.t(context, 'แชท', 'Chat'),
+                            Text(
+                              '฿${offer.amount.toStringAsFixed(0)} · $statusLabel',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                            if (canRespond)
-                              FilledButton(
-                                onPressed: _respondingOffer
-                                    ? null
-                                    : () => _sellerAcceptOffer(
-                                          listing: listing,
-                                          offer: offer,
-                                        ),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: AppColors.primaryGreen,
-                                  foregroundColor: AppColors.white,
+                            const SizedBox(height: 4),
+                            AsyncBuyerSummary(buyerId: offer.buyerId),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: <Widget>[
+                                OutlinedButton.icon(
+                                  onPressed: () => _openInAppChat(
+                                    listing: listing,
+                                    buyerId: offer.buyerId,
+                                    sellerId: listing.sellerId,
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.primaryGreen,
+                                    side: const BorderSide(
+                                      color: AppColors.primaryGreen,
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.lock_outline),
+                                  label: Text(
+                                    AppText.t(context, 'แชท', 'Chat'),
+                                  ),
                                 ),
-                                child: Text(
-                                  AppText.t(context, 'รับ', 'Accept'),
-                                ),
-                              ),
-                            if (canRespond)
-                              OutlinedButton(
-                                onPressed: _respondingOffer
-                                    ? null
-                                    : () => _sellerDeclineOffer(
-                                          listing: listing,
-                                          offer: offer,
-                                        ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.red.shade700,
-                                  side: BorderSide(color: Colors.red.shade300),
-                                ),
-                                child: Text(
-                                  AppText.t(context, 'ปฏิเสธ', 'Decline'),
-                                ),
-                              ),
+                                if (canRespond)
+                                  FilledButton(
+                                    onPressed: _respondingOffer
+                                        ? null
+                                        : () => _sellerAcceptOffer(
+                                            listing: listing,
+                                            offer: offer,
+                                          ),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppColors.primaryGreen,
+                                      foregroundColor: AppColors.white,
+                                    ),
+                                    child: Text(
+                                      AppText.t(context, 'รับ', 'Accept'),
+                                    ),
+                                  ),
+                                if (canRespond)
+                                  OutlinedButton(
+                                    onPressed: _respondingOffer
+                                        ? null
+                                        : () => _sellerDeclineOffer(
+                                            listing: listing,
+                                            offer: offer,
+                                          ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red.shade700,
+                                      side: BorderSide(
+                                        color: Colors.red.shade300,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      AppText.t(context, 'ปฏิเสธ', 'Decline'),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  );
-                }).toList(growable: false),
+                      );
+                    })
+                    .toList(growable: false),
               );
             },
           ),
@@ -1123,8 +1287,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
           );
         }
         final OfferModel? offer = snap.data;
-        final bool showBuy =
-            offer == null || !offer.blocksBuyerNewOffer;
+        final bool showBuy = offer == null || !offer.blocksBuyerNewOffer;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -1156,9 +1319,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                       onPressed: _submittingOffer
                           ? null
                           : () => _submitListedPricePurchase(
-                                listing: listing,
-                                user: user,
-                              ),
+                              listing: listing,
+                              user: user,
+                            ),
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.primaryGreen,
                         foregroundColor: AppColors.white,
@@ -1390,8 +1553,10 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
         final bool hasImages = listing.images.isNotEmpty;
         final Color statusColor = _statusColor(listing);
         final User? currentUser = FirebaseAuth.instance.currentUser;
-        final bool isSeller = currentUser != null &&
+        final bool isSeller =
+            currentUser != null &&
             currentUser.uid.trim() == listing.sellerId.trim();
+        final bool canManage = isSeller || _isAdmin;
 
         return Scaffold(
           appBar: AppBar(
@@ -1405,7 +1570,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                 padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: LanguageMenuButton(iconColor: AppColors.white),
               ),
-              if (isSeller)
+              if (canManage)
                 PopupMenuButton<String>(
                   tooltip: AppText.t(context, 'จัดการประกาศ', 'Manage listing'),
                   icon: const Icon(Icons.more_vert),
@@ -1422,12 +1587,28 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                       await _sellerDeleteListing(listing);
                       return;
                     }
+                    if (value == 'blockSeller') {
+                      await _adminSetSellerDisabled(
+                        sellerId: listing.sellerId,
+                        disabled: true,
+                      );
+                      return;
+                    }
+                    if (value == 'unblockSeller') {
+                      await _adminSetSellerDisabled(
+                        sellerId: listing.sellerId,
+                        disabled: false,
+                      );
+                      return;
+                    }
                   },
                   itemBuilder: (ctx) {
                     return <PopupMenuEntry<String>>[
                       PopupMenuItem<String>(
                         value: 'edit',
-                        child: Text(AppText.t(ctx, 'แก้ไขประกาศ', 'Edit listing')),
+                        child: Text(
+                          AppText.t(ctx, 'แก้ไขประกาศ', 'Edit listing'),
+                        ),
                       ),
                       if (listing.status != 'sold')
                         PopupMenuItem<String>(
@@ -1448,6 +1629,26 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                           style: TextStyle(color: Colors.red.shade700),
                         ),
                       ),
+                      if (_isAdmin) ...<PopupMenuEntry<String>>[
+                        const PopupMenuDivider(),
+                        PopupMenuItem<String>(
+                          value: 'blockSeller',
+                          child: Text(
+                            AppText.t(
+                              ctx,
+                              'บล็อกผู้ขาย (Hard block)',
+                              'Hard block seller',
+                            ),
+                            style: TextStyle(color: Colors.red.shade700),
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'unblockSeller',
+                          child: Text(
+                            AppText.t(ctx, 'ปลดบล็อกผู้ขาย', 'Unblock seller'),
+                          ),
+                        ),
+                      ],
                     ];
                   },
                 ),
@@ -1459,10 +1660,12 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
               ),
             ],
           ),
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              SizedBox(
+          body: SafeArea(
+            top: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                SizedBox(
                   height: 280,
                   child: hasImages
                       ? Stack(
@@ -1501,8 +1704,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                                 enlargeCenterPage: listing.images.length > 1,
                                 enlargeStrategy:
                                     CenterPageEnlargeStrategy.height,
-                                enableInfiniteScroll:
-                                    listing.images.length > 1,
+                                enableInfiniteScroll: listing.images.length > 1,
                                 autoPlay: false,
                                 onPageChanged: (index, _) {
                                   _carouselImageIndex.value = index;
@@ -1530,8 +1732,9 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                                           color: current == index
                                               ? Colors.white
                                               : Colors.white70,
-                                          borderRadius:
-                                              BorderRadius.circular(99),
+                                          borderRadius: BorderRadius.circular(
+                                            99,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1555,308 +1758,328 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          Builder(
-                            builder: (BuildContext context) {
-                              final Color catAccent = listingCategoryAccent(
-                                listing.category,
-                              );
-                              return Container(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: <Widget>[
+                              Builder(
+                                builder: (BuildContext context) {
+                                  final Color catAccent = listingCategoryAccent(
+                                    listing.category,
+                                  );
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: catAccent.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        CategoryIcon(
+                                          categoryKey: listing.category,
+                                          size: 16,
+                                          color: catAccent,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          listing.category.isEmpty
+                                              ? AppText.t(
+                                                  context,
+                                                  'ไม่ระบุหมวดหมู่',
+                                                  'Uncategorized',
+                                                )
+                                              : categoryLabel(
+                                                  context,
+                                                  listing.category,
+                                                ),
+                                          style: TextStyle(
+                                            color: catAccent,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                              if (listing.subCategory.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.grey.shade200,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    subCategoryLabel(
+                                      context,
+                                      listing.subCategory,
+                                    ),
+                                  ),
+                                ),
+                              Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: catAccent.withValues(alpha: 0.12),
+                                  color: statusColor.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                child: Text(
+                                  _statusText(listing),
+                                  style: TextStyle(
+                                    color: statusColor,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          ListingLocalizedTitleText(
+                            listing: listing,
+                            maxLines: 4,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            listingPriceDisplaySubtitle(context, listing),
+                            style: const TextStyle(
+                              fontSize: 22,
+                              color: AppColors.primaryGreen,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            AppText.t(
+                              context,
+                              'จำนวน ${listing.quantity} ${listing.quantityUnit}',
+                              'Quantity ${listing.quantity} ${quantityUnitLabel(context, listing.quantityUnit)}',
+                            ),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.location_pin,
+                                color: AppColors.primaryGreen,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: LocalizedLocationSummary(
+                                  province: listing.province,
+                                  amphoe: listing.amphoe,
+                                  useDashForEmptyParts: true,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                            stream: _sellerDocStream(listing.sellerId),
+                            builder: (context, sellerSnapshot) {
+                              final Map<String, dynamic>? sellerData =
+                                  sellerSnapshot.data?.data();
+                              final bool ratingLoading =
+                                  sellerSnapshot.connectionState ==
+                                      ConnectionState.waiting &&
+                                  !sellerSnapshot.hasData;
+                              final double rating = _sellerRating(sellerData);
+                              final int ratingCount = _sellerRatingCount(
+                                sellerData,
+                              );
+                              final DateTime? memberSince =
+                                  _sellerMemberSince(sellerData) ??
+                                  listing.createdAt;
+                              final String resolvedSellerName =
+                                  _resolvedSellerDisplayName(
+                                    sellerProfile: sellerData,
+                                    listing: listing,
+                                  );
+                              final String sellerTitle = isSeller
+                                  ? AppText.t(
+                                      context,
+                                      'ผู้ขาย: $resolvedSellerName (คุณเป็นผู้ขาย)',
+                                      'Seller: $resolvedSellerName (you are the seller)',
+                                    )
+                                  : AppText.t(
+                                      context,
+                                      'ผู้ขาย: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
+                                      'Seller: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
+                                    );
+                              return Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primaryTint06,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
-                                    CategoryIcon(
-                                      categoryKey: listing.category,
-                                      size: 16,
-                                      color: catAccent,
-                                    ),
-                                    const SizedBox(width: 6),
                                     Text(
-                                      listing.category.isEmpty
-                                          ? AppText.t(
-                                              context,
-                                              'ไม่ระบุหมวดหมู่',
-                                              'Uncategorized',
-                                            )
-                                          : categoryLabel(
-                                              context,
-                                              listing.category,
-                                            ),
-                                      style: TextStyle(
-                                        color: catAccent,
-                                        fontWeight: FontWeight.w600,
+                                      sellerTitle,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
                                       ),
                                     ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      AppText.t(
+                                        context,
+                                        'สมาชิกตั้งแต่ ${_formatDate(memberSince)}',
+                                        'Member since ${_formatDate(memberSince)}',
+                                      ),
+                                    ),
+                                    if (AppFeatureFlags
+                                        .ratingsEnabled) ...<Widget>[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        isSeller
+                                            ? AppText.t(
+                                                context,
+                                                'คะแนนผู้ขายของคุณ',
+                                                'Your seller rating',
+                                              )
+                                            : AppText.t(
+                                                context,
+                                                'คะแนนผู้ขาย',
+                                                'Seller rating',
+                                              ),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.grey.shade800,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      if (ratingLoading)
+                                        const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            vertical: 4,
+                                          ),
+                                          child: Center(
+                                            child: SizedBox(
+                                              width: 22,
+                                              height: 22,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Row(
+                                          children: <Widget>[
+                                            const Icon(
+                                              Icons.star_rounded,
+                                              size: 18,
+                                              color: Colors.amber,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Expanded(
+                                              child: Text(
+                                                ratingCount > 0
+                                                    ? '${rating.toStringAsFixed(1)} (${AppText.t(context, '$ratingCount รีวิว', '$ratingCount reviews')})'
+                                                    : '${rating.toStringAsFixed(1)} (${AppText.t(context, 'ยังไม่มีรีวิว', 'No reviews yet')})',
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
                                   ],
                                 ),
                               );
                             },
                           ),
-                          if (listing.subCategory.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade200,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                subCategoryLabel(context, listing.subCategory),
-                              ),
-                            ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusColor.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              _statusText(listing),
-                              style: TextStyle(
-                                color: statusColor,
-                                fontWeight: FontWeight.w700,
-                              ),
+                          const SizedBox(height: 18),
+                          Text(
+                            AppText.t(context, 'รายละเอียด', 'Description'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        listing.title,
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        listingPriceDisplaySubtitle(context, listing),
-                        style: const TextStyle(
-                          fontSize: 22,
-                          color: AppColors.primaryGreen,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        AppText.t(
-                          context,
-                          'จำนวน ${listing.quantity} ${listing.quantityUnit}',
-                          'Quantity ${listing.quantity} ${quantityUnitLabel(context, listing.quantityUnit)}',
-                        ),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: <Widget>[
-                          const Icon(
-                            Icons.location_pin,
-                            color: AppColors.primaryGreen,
+                          const SizedBox(height: 8),
+                          ListingLocalizedDescriptionBlock(
+                            listing: listing,
+                            emptyPlaceholder: AppText.t(
+                              context,
+                              'ผู้ขายไม่ได้ระบุรายละเอียดเพิ่มเติม',
+                              'Seller did not provide additional details.',
+                            ),
+                            style: const TextStyle(height: 1.45),
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: LocalizedLocationSummary(
-                              province: listing.province,
-                              amphoe: listing.amphoe,
-                              useDashForEmptyParts: true,
+                          const SizedBox(height: 16),
+                          Text(
+                            AppText.t(
+                              context,
+                              'รหัสประกาศ: ${listing.listingId}',
+                              'Listing ID: ${listing.listingId}',
+                            ),
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 12,
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                        stream: _sellerDocStream(listing.sellerId),
-                        builder: (context, sellerSnapshot) {
-                          final Map<String, dynamic>? sellerData =
-                              sellerSnapshot.data?.data();
-                          final bool ratingLoading =
-                              sellerSnapshot.connectionState ==
-                                  ConnectionState.waiting &&
-                              !sellerSnapshot.hasData;
-                          final double rating = _sellerRating(sellerData);
-                          final int ratingCount = _sellerRatingCount(
-                            sellerData,
-                          );
-                          final DateTime? memberSince =
-                              _sellerMemberSince(sellerData) ??
-                              listing.createdAt;
-                          final String sellerTitle = isSeller
-                              ? AppText.t(
-                                  context,
-                                  'ผู้ขาย: คุณ',
-                                  'Seller: You',
-                                )
-                              : AppText.t(
-                                  context,
-                                  'ผู้ขาย: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
-                                  'Seller: ${listing.sellerName.isEmpty ? '-' : listing.sellerName}',
-                                );
-                          return Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.primaryTint06,
-                              borderRadius: BorderRadius.circular(12),
+                          const SizedBox(height: 22),
+                          _transactionSection(listing),
+                          const SizedBox(height: 12),
+                          _offerSection(listing),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            onPressed: () => _openContact(listing),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.primaryGreen,
+                              foregroundColor: AppColors.white,
+                              minimumSize: const Size.fromHeight(48),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  sellerTitle,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  AppText.t(
-                                    context,
-                                    'สมาชิกตั้งแต่ ${_formatDate(memberSince)}',
-                                    'Member since ${_formatDate(memberSince)}',
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  isSeller
-                                      ? AppText.t(
-                                          context,
-                                          'คะแนนผู้ขายของคุณ',
-                                          'Your seller rating',
-                                        )
-                                      : AppText.t(
-                                          context,
-                                          'คะแนนผู้ขาย',
-                                          'Seller rating',
-                                        ),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.grey.shade800,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                if (ratingLoading)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 4),
-                                    child: Center(
-                                      child: SizedBox(
-                                        width: 22,
-                                        height: 22,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  Row(
-                                    children: <Widget>[
-                                      const Icon(
-                                        Icons.star_rounded,
-                                        size: 18,
-                                        color: Colors.amber,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Expanded(
-                                        child: Text(
-                                          ratingCount > 0
-                                              ? '${rating.toStringAsFixed(1)} (${AppText.t(context, '$ratingCount รีวิว', '$ratingCount reviews')})'
-                                              : '${rating.toStringAsFixed(1)} (${AppText.t(context, 'ยังไม่มีรีวิว', 'No reviews yet')})',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        AppText.t(context, 'รายละเอียด', 'Description'),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        listing.description.isEmpty
-                            ? AppText.t(
+                            icon: const Icon(Icons.chat_outlined),
+                            label: Text(
+                              AppText.t(
                                 context,
-                                'ผู้ขายไม่ได้ระบุรายละเอียดเพิ่มเติม',
-                                'Seller did not provide additional details.',
-                              )
-                            : listing.description,
-                        style: const TextStyle(height: 1.45),
+                                'ติดต่อผู้ขาย',
+                                'Contact Seller',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: () => _callSeller(listing),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(48),
+                              foregroundColor: AppColors.primaryGreen,
+                              side: const BorderSide(
+                                color: AppColors.primaryGreen,
+                              ),
+                            ),
+                            icon: const Icon(Icons.phone_outlined),
+                            label: Text(
+                              AppText.t(context, 'โทรหาผู้ขาย', 'Call Seller'),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        AppText.t(
-                          context,
-                          'รหัสประกาศ: ${listing.listingId}',
-                          'Listing ID: ${listing.listingId}',
-                        ),
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      _transactionSection(listing),
-                      const SizedBox(height: 12),
-                      _offerSection(listing),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: () => _openContact(listing),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.primaryGreen,
-                          foregroundColor: AppColors.white,
-                          minimumSize: const Size.fromHeight(48),
-                        ),
-                        icon: const Icon(Icons.chat_outlined),
-                        label: Text(
-                          AppText.t(context, 'ติดต่อผู้ขาย', 'Contact Seller'),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: () => _callSeller(listing),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          foregroundColor: AppColors.primaryGreen,
-                          side: const BorderSide(color: AppColors.primaryGreen),
-                        ),
-                        icon: const Icon(Icons.phone_outlined),
-                        label: Text(
-                          AppText.t(context, 'โทรหาผู้ขาย', 'Call Seller'),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
-            ],
           ),
         );
       },

@@ -34,6 +34,9 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Cloud Functions dependencies
+functions/node_modules/
+
 # Local Firebase Admin tooling (do not commit secrets)
 tools/firebase-admin/node_modules/
 tools/firebase-admin/package-lock.json

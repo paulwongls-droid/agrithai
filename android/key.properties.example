@@ -1,0 +1,13 @@
+# Copy this file to `android/key.properties` and fill in real values.
+# `android/key.properties` is gitignored - never commit it.
+#
+# Generate the upload keystore with `tool/generate_upload_keystore.ps1`
+# (Windows) and the script will populate `key.properties` for you.
+
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+# Absolute path to your upload-keystore.jks (recommended: outside the repo).
+# Use forward slashes or escaped backslashes on Windows, e.g.
+#   storeFile=C:/Users/<you>/upload-keystore.jks
+storeFile=C:/Users/CHANGE_ME/upload-keystore.jks

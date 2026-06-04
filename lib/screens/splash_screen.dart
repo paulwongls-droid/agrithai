@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../app_navigator.dart';
 import '../constants/app_colors.dart';
-import '../l10n/app_text.dart';
 import '../services/pending_deep_link.dart';
 import '../widgets/agrithai_brand.dart';
 
@@ -40,42 +39,15 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final double logoWidth = agrithaiSplashLogoWidth(
+      MediaQuery.sizeOf(context).width,
+    );
     return Scaffold(
       backgroundColor: AppColors.white,
       body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Image.asset(
-              'assets/images/agrithai_logo.png',
-              height: 120,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => const Icon(
-                Icons.eco_rounded,
-                size: 92,
-                color: AppColors.primaryGreen,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const AgrithaiBuffaloMark(
-                  size: 28,
-                  color: AppColors.primaryGreen,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  AppText.t(context, 'AgriThai', 'AgriThai'),
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryGreen,
-                  ),
-                ),
-              ],
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: AgrithaiSplashLogo(width: logoWidth),
         ),
       ),
     );

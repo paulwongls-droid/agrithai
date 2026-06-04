@@ -117,176 +117,184 @@ class _MyOffersScreenState extends State<MyOffersScreen> {
           ),
         ],
       ),
-      body: user == null
-          ? Center(
-              child: Text(AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.')),
-            )
-          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collectionGroup('offers')
-                  .where('buyerId', isEqualTo: user.uid)
-                  .limit(200)
-                  .snapshots(),
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  final Object? err = snap.error;
-                  final FirebaseException? fe =
-                      err is FirebaseException ? err : null;
-                  final String code = (fe?.code ?? '').toLowerCase();
-                  final bool networkish =
-                      code == 'unavailable' ||
-                      (err?.toString().contains('UnknownHostException') ??
-                          false) ||
-                      (err?.toString().contains('Unable to resolve host') ??
-                          false);
-                  final String msg = networkish
-                      ? AppText.t(
-                          context,
-                          'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบเครือข่ายแล้วลองใหม่',
-                          'Network error. Check your internet connection and try again.',
-                        )
-                      : AppText.t(
-                          context,
-                          'โหลดข้อเสนอไม่สำเร็จหรือไม่มีสิทธิ์',
-                          'Could not load offers or access was denied.',
-                        );
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        msg,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  );
-                }
-                if (snap.connectionState == ConnectionState.waiting &&
-                    !snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final docs = snap.data?.docs ?? const [];
-                final List<OfferModel> flat = docs
-                    .whereType<QueryDocumentSnapshot<Map<String, dynamic>>>()
-                    .map(OfferModel.fromCollectionGroupDocument)
-                    .where((OfferModel o) => o.listingId.isNotEmpty)
-                    .toList();
-                flat.sort(OfferModel.compareNewestFirst);
-                final List<OfferModel> offers =
-                    OfferModel.dedupeLatestPerListingAndBuyer(flat);
-
-                if (offers.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        AppText.t(
-                          context,
-                          'ยังไม่มีข้อเสนอ',
-                          'No offers yet.',
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  );
-                }
-
-                return ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: offers.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 10),
-                  itemBuilder: (context, i) {
-                    final OfferModel o = offers[i];
-                    final String key = '${o.listingId}|${o.offerId}';
-                    final bool cancelling = _cancelling.contains(key);
-                    final bool showCancel = o.status == 'pending';
-                    return Card(
-                      elevation: 0.8,
+      body: SafeArea(
+        top: false,
+        child: user == null
+            ? Center(
+                child: Text(
+                  AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.'),
+                ),
+              )
+            : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance
+                    .collectionGroup('offers')
+                    .where('buyerId', isEqualTo: user.uid)
+                    .limit(200)
+                    .snapshots(),
+                builder: (context, snap) {
+                  if (snap.hasError) {
+                    final Object? err = snap.error;
+                    final FirebaseException? fe = err is FirebaseException
+                        ? err
+                        : null;
+                    final String code = (fe?.code ?? '').toLowerCase();
+                    final bool networkish =
+                        code == 'unavailable' ||
+                        (err?.toString().contains('UnknownHostException') ??
+                            false) ||
+                        (err?.toString().contains('Unable to resolve host') ??
+                            false);
+                    final String msg = networkish
+                        ? AppText.t(
+                            context,
+                            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบเครือข่ายแล้วลองใหม่',
+                            'Network error. Check your internet connection and try again.',
+                          )
+                        : AppText.t(
+                            context,
+                            'โหลดข้อเสนอไม่สำเร็จหรือไม่มีสิทธิ์',
+                            'Could not load offers or access was denied.',
+                          );
+                    return Center(
                       child: Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            ListTile(
-                              isThreeLine: true,
-                              leading: const Icon(
-                                Icons.local_offer_outlined,
-                                color: AppColors.primaryGreen,
-                              ),
-                              title: Text(
-                                '฿${o.amount.toStringAsFixed(0)} · ${_statusLabel(context, o)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  AsyncListingTitle(
-                                    listingId: o.listingId,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: Colors.grey.shade800,
-                                    ),
-                                    maxLines: 2,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    AppText.t(
-                                      context,
-                                      'รหัสประกาศ · ${o.listingId}',
-                                      'Listing ID · ${o.listingId}',
-                                    ),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey.shade600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () {
-                                Navigator.of(context).pushNamed(
-                                  '/listing-detail',
-                                  arguments: <String, dynamic>{
-                                    'listingId': o.listingId,
-                                  },
-                                );
-                              },
-                            ),
-                            if (showCancel)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                                child: OutlinedButton.icon(
-                                  onPressed: cancelling
-                                      ? null
-                                      : () => _cancelOffer(o),
-                                  icon: cancelling
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.close, size: 18),
-                                  label: Text(
-                                    AppText.t(
-                                      context,
-                                      'ยกเลิกข้อเสนอ',
-                                      'Cancel offer',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                        padding: const EdgeInsets.all(24),
+                        child: Text(msg, textAlign: TextAlign.center),
+                      ),
+                    );
+                  }
+                  if (snap.connectionState == ConnectionState.waiting &&
+                      !snap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final docs = snap.data?.docs ?? const [];
+                  final List<OfferModel> flat = docs
+                      .whereType<QueryDocumentSnapshot<Map<String, dynamic>>>()
+                      .map(OfferModel.fromCollectionGroupDocument)
+                      .where((OfferModel o) => o.listingId.isNotEmpty)
+                      .toList();
+                  flat.sort(OfferModel.compareNewestFirst);
+                  final List<OfferModel> offers =
+                      OfferModel.dedupeLatestPerListingAndBuyer(flat);
+
+                  if (offers.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          AppText.t(
+                            context,
+                            'ยังไม่มีข้อเสนอ',
+                            'No offers yet.',
+                          ),
+                          textAlign: TextAlign.center,
                         ),
                       ),
                     );
-                  },
-                );
-              },
-            ),
+                  }
+
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: offers.length,
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: 10),
+                    itemBuilder: (context, i) {
+                      final OfferModel o = offers[i];
+                      final String key = '${o.listingId}|${o.offerId}';
+                      final bool cancelling = _cancelling.contains(key);
+                      final bool showCancel = o.status == 'pending';
+                      return Card(
+                        elevation: 0.8,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              ListTile(
+                                isThreeLine: true,
+                                leading: const Icon(
+                                  Icons.local_offer_outlined,
+                                  color: AppColors.primaryGreen,
+                                ),
+                                title: Text(
+                                  '฿${o.amount.toStringAsFixed(0)} · ${_statusLabel(context, o)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    AsyncListingTitle(
+                                      listingId: o.listingId,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Colors.grey.shade800,
+                                      ),
+                                      maxLines: 2,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      AppText.t(
+                                        context,
+                                        'รหัสประกาศ · ${o.listingId}',
+                                        'Listing ID · ${o.listingId}',
+                                      ),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () {
+                                  Navigator.of(context).pushNamed(
+                                    '/listing-detail',
+                                    arguments: <String, dynamic>{
+                                      'listingId': o.listingId,
+                                    },
+                                  );
+                                },
+                              ),
+                              if (showCancel)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    8,
+                                  ),
+                                  child: OutlinedButton.icon(
+                                    onPressed: cancelling
+                                        ? null
+                                        : () => _cancelOffer(o),
+                                    icon: cancelling
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.close, size: 18),
+                                    label: Text(
+                                      AppText.t(
+                                        context,
+                                        'ยกเลิกข้อเสนอ',
+                                        'Cancel offer',
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+      ),
     );
   }
 }

@@ -1,0 +1,148 @@
+AgriThai — Google Play release checklist (com.agri.thai.agrithai)
+================================================================
+Last updated: 2026-05-11
+
+A. URLs (already live on Firebase Hosting)
+--------------------------------------------
+Privacy policy:  https://agrithai-4a10a.web.app/privacy
+Terms of use:    https://agrithai-4a10a.web.app/terms
+Listing deep link fallback: https://agrithai-4a10a.web.app/l/<listingId>
+Support email (LIVE — created 2026-05-11):
+  supportagrithai@gmail.com
+
+B. Store listing assets (in this folder)
+-----------------------------------------
+store_icon_512.png           — High-res icon (512 x 512)
+feature_graphic_1024x500.png — Feature graphic (1024 x 500)
+
+Phone screenshots (minimum 2; recommend 4–8):
+  Folder store/screenshots/ may already contain emulator grabs:
+    01_splash.png, 02_login.png, 03_listing_or_error.png
+  Replace 03 with a real listing once you have a live listingId, and add:
+  Home browse, Create listing (scroll), Profile, Chats.
+  Capture on 1080 x 1920 (or 1440 x 3200) for best results.
+
+C. Short description (max 80 chars) — paste both locales in Play Console
+-------------------------------------------------------------------------
+EN (79 chars):
+Buy, sell & rent farm goods in Thailand. Secure OTP login. Tambon search.
+
+TH (approx — trim in Console if over limit):
+ซื้อ ขาย เช่า สินค้าเกษตรไทย ล็อกอิน OTP ปลอดภัย ค้นหาตำบล/อำเภอ
+
+D. Full description — English (under 4000 chars)
+--------------------------------------------------
+AgriThai connects Thai farmers, buyers, and sellers in one place.
+
+• List crops, livestock, machinery, inputs, fish, land, and more
+• Sign in with your Thai mobile number (SMS one-time password)
+• Browse listings by category and Thai province / district (no GPS tracking)
+• Chat in-app and negotiate offers on negotiable listings
+• Share listings with a link that opens the app when installed
+• Profile: display name, photo, LINE ID, and farm interests
+
+AgriThai is a marketplace platform. We do not process payments, deliver goods, or guarantee transactions. Always meet sellers, inspect goods, and pay safely off-app (cash, bank transfer, PromptPay, etc.).
+
+Privacy: https://agrithai-4a10a.web.app/privacy
+Terms: https://agrithai-4a10a.web.app/terms
+Support: supportagrithai@gmail.com
+
+E. Full description — Thai (under 4000 chars)
+-----------------------------------------------
+AgriThai เชื่อมเกษตรกร ผู้ซื้อ และผู้ขายไว้ในที่เดียว
+
+• ลงประกาศ พืชผล ปศุสัตว์ เครื่องจักร ปัจจัยการผลิต ปลา ที่ดิน และอื่นๆ
+• เข้าสู่ระบบด้วยเบอร์มือถือไทย (รหัส OTP ทาง SMS)
+• ค้นหาตามหมวดหมู่ จังหวัด และอำเภอ (ไม่เก็บตำแหน่ง GPS)
+• แชทในแอปและเสนอราคาสำหรับประกาศที่เปิดรับการต่อรอง
+• แชร์ลิงก์ประกาศ เปิดในแอปเมื่อติดตั้งแล้ว
+• โปรไฟล์: ชื่อ รูป LINE ID และความสนใจด้านเกษตร
+
+AgriThai เป็นแพลตฟอร์มตลาด เราไม่รับชำระเงิน ไม่จัดส่งสินค้า และไม่รับประกันธุรกรรม โปรดนัดพบผู้ขาย ตรวจสอบสินค้า และชำระเงินอย่างปลอดภัยนอกแอป
+
+นโยบายความเป็นส่วนตัว: https://agrithai-4a10a.web.app/privacy
+เงื่อนไขการใช้งาน: https://agrithai-4a10a.web.app/terms
+ติดต่อ: supportagrithai@gmail.com
+
+F. Data safety form (high-level answers — adjust in Console)
+-------------------------------------------------------------
+Does the app collect or share any of the required user data types? YES
+
+Data types collected:
+  • Phone number — App functionality (account / OTP authentication). Shared: NO (not sold). Encrypted in transit: YES. Users can request deletion (email support).
+  • Name (display name) — Optional profile. Same.
+  • Photos (profile + listing images) — User content. Stored in Firebase Storage. Same.
+  • User IDs — Firebase Auth UID. Same.
+  • Other user-generated content — Listings, chats, offers, support tickets. Same.
+
+NOT collected: precise location, contacts, SMS content (only OTP via Firebase), financial info, health, etc.
+
+Data shared with third parties:
+  • Google (Firebase: Auth, Firestore, Storage, Functions, Crashlytics, App Check) — subprocessors for hosting and security. Not for ads.
+
+Account creation: required (phone OTP).
+Users can request account/data deletion: YES (email supportagrithai@gmail.com or in-app support).
+
+Children: app is not directed at children; target 18+.
+
+G. Content rating (IARC) — typical answers for this app
+---------------------------------------------------------
+Violence: None
+Sexual content: None
+Language: None
+Controlled substances: None (unless you allow cannabis listings — if yes, answer honestly)
+User interaction: YES (chat between users, UGC listings)
+Shares user location: NO (only province/district text, not GPS)
+Personal info: YES (phone, profile, listings)
+
+H. App access (for Google reviewers)
+-------------------------------------
+TEST CREDENTIALS (paste this exact text into Play Console → App content
+                  → App access → Add new instructions):
+
+  Username field: Country code:  +60
+                  Mobile number: 162335033
+                  (i.e. full E.164 number is +60 162 335 033 — Malaysia)
+
+  Password / OTP: 123456
+
+  Steps:
+    1. On launch, swipe past the splash to the login screen.
+    2. Tap the country-code dropdown on the left of the phone field
+       and choose +60 (Malaysia).
+    3. Type 162335033 in the mobile-number field (no leading +60, no leading 0).
+    4. Tap "Send OTP". An SMS will not be sent — this is a test number.
+    5. Enter OTP code 123456 on the next screen and tap Verify.
+    6. The app will land on the Home screen with a fresh test profile.
+
+  Notes for reviewer:
+   - The app is a marketplace; payments happen off-platform between users.
+   - All other interactions (browse, create listing, chat, offers,
+     profile edit) are reachable from the bottom navigation bar.
+
+REQUIRED ONE-TIME SETUP IN FIREBASE CONSOLE (do this BEFORE the first
+upload, otherwise the test number will fail with "verification failed"):
+
+  1. Open https://console.firebase.google.com/project/agrithai-4a10a/authentication/providers
+  2. Click "Phone" provider.
+  3. Scroll down to "Phone numbers for testing (optional)".
+  4. Click "Add phone number".
+  5. Phone number: +60162335033
+     Verification code: 123456
+  6. Click "Add", then "Save" at the top.
+
+This makes the +60 162 335 033 / 123456 pair work without sending real SMS.
+The number is reserved for testing and counts as 0 against your SMS quota.
+
+I. After first AAB upload to Play (Internal testing)
+----------------------------------------------------
+1) Play Console → Release → App signing → copy “App signing key certificate” SHA-256.
+2) Add that fingerprint to public/.well-known/assetlinks.json (alongside upload key).
+3) firebase deploy --only hosting
+4) Wait 1–2 days on App Check metrics with Play-installed builds; then consider enforceAppCheck on Cloud Functions.
+
+J. Release artifact
+-----------------
+Build: flutter build appbundle --release
+Output: build/app/outputs/bundle/release/app-release.aab
+Ensure android/key.properties points to your upload keystore before publishing.

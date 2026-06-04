@@ -20,6 +20,7 @@ class SupportTicketThreadScreen extends StatefulWidget {
   });
 
   final String ticketId;
+
   /// When opened from the admin inbox, replies are sent as `admin` without re-checking the token.
   final bool forceAdmin;
 
@@ -54,7 +55,11 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
         ),
       ),
       _CannedReply(
-        label: AppText.t(context, 'Listing: ไม่พบ/ข้อมูลไม่ถูกต้อง', 'Listing: not found / wrong details'),
+        label: AppText.t(
+          context,
+          'Listing: ไม่พบ/ข้อมูลไม่ถูกต้อง',
+          'Listing: not found / wrong details',
+        ),
         text: AppText.t(
           context,
           'กรุณาส่ง Listing ID (หรือรูปหน้าประกาศ) และแจ้งว่าปัญหาเกิดบน Wi‑Fi หรือมือถือ รวมถึงมีการแก้ไขประกาศล่าสุดเมื่อใด',
@@ -62,7 +67,11 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
         ),
       ),
       _CannedReply(
-        label: AppText.t(context, 'Listing: สร้าง/แก้ไขไม่ได้', 'Listing: cannot create/edit'),
+        label: AppText.t(
+          context,
+          'Listing: สร้าง/แก้ไขไม่ได้',
+          'Listing: cannot create/edit',
+        ),
         text: AppText.t(
           context,
           'กรุณาส่งวิดีโอหน้าจอตั้งแต่เริ่มจนเจอปัญหา พร้อมข้อความ error ที่แสดง (ถ้ามี) และจำนวนรูปที่อัปโหลด',
@@ -70,7 +79,11 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
         ),
       ),
       _CannedReply(
-        label: AppText.t(context, 'Payment: จ่ายแล้วสถานะไม่อัปเดต', 'Payment: paid but not updated'),
+        label: AppText.t(
+          context,
+          'Payment: จ่ายแล้วสถานะไม่อัปเดต',
+          'Payment: paid but not updated',
+        ),
         text: AppText.t(
           context,
           'กรุณาส่ง Transaction ID (ถ้ามี), วิธีชำระเงิน, จำนวนเงิน, วันเวลา และรูปหลักฐาน/ใบเสร็จ เพื่อให้ทีมงานตรวจสอบสถานะ',
@@ -78,7 +91,11 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
         ),
       ),
       _CannedReply(
-        label: AppText.t(context, 'Abuse: รับเรื่อง', 'Abuse: report acknowledged'),
+        label: AppText.t(
+          context,
+          'Abuse: รับเรื่อง',
+          'Abuse: report acknowledged',
+        ),
         text: AppText.t(
           context,
           'ขอบคุณที่แจ้งเรื่อง กรุณาส่ง Listing ID/User ID ที่เกี่ยวข้องและหลักฐาน (รูป/ข้อความ) ทีมงานจะตรวจสอบและดำเนินการตามเหมาะสม (อาจไม่สามารถแจ้งผลละเอียดได้)',
@@ -86,7 +103,11 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
         ),
       ),
       _CannedReply(
-        label: AppText.t(context, 'ปิดงาน/ยืนยันผล', 'Confirm resolution + close'),
+        label: AppText.t(
+          context,
+          'ปิดงาน/ยืนยันผล',
+          'Confirm resolution + close',
+        ),
         text: AppText.t(
           context,
           'ทีมงานได้ดำเนินการแล้ว กรุณาลองอีกครั้งและยืนยันผล หากเรียบร้อยเราจะปิดคำขอนี้',
@@ -133,13 +154,7 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
     final String text = _composer.text.trim();
     if (text.isEmpty) return;
     if (text.length > 1000) {
-      _snack(
-        AppText.t(
-          context,
-          'ข้อความยาวเกินไป',
-          'Message is too long.',
-        ),
-      );
+      _snack(AppText.t(context, 'ข้อความยาวเกินไป', 'Message is too long.'));
       return;
     }
     final bool admin = _isAdmin == true;
@@ -164,9 +179,7 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
       }
     } catch (e) {
       if (mounted) {
-        _snack(
-          AppText.t(context, 'ส่งไม่สำเร็จ', 'Could not send.'),
-        );
+        _snack(AppText.t(context, 'ส่งไม่สำเร็จ', 'Could not send.'));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -276,8 +289,7 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
             backgroundColor: AppColors.primaryGreen,
             foregroundColor: AppColors.white,
             title: BrandedAppBarTitle(
-              ticket?.subject ??
-                  AppText.t(context, 'สนับสนุน', 'Support'),
+              ticket?.subject ?? AppText.t(context, 'สนับสนุน', 'Support'),
             ),
             actions: <Widget>[
               const Padding(
@@ -365,7 +377,8 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
                             itemCount: msgs.length,
                             itemBuilder: (context, i) {
                               final SupportMessageModel m = msgs[i];
-                              final bool mine = user != null && m.senderId == user.uid;
+                              final bool mine =
+                                  user != null && m.senderId == user.uid;
                               final bool fromAdmin = m.senderRole == 'admin';
                               final DateTime? at = m.createdAt;
                               final String time = at != null
@@ -462,7 +475,9 @@ class _SupportTicketThreadScreenState extends State<SupportTicketThreadScreen> {
                                       'ข้อความสำเร็จรูป',
                                       'Canned replies',
                                     ),
-                                    icon: const Icon(Icons.auto_awesome_outlined),
+                                    icon: const Icon(
+                                      Icons.auto_awesome_outlined,
+                                    ),
                                     onSelected: _insertCannedReply,
                                     itemBuilder: (ctx) {
                                       return <PopupMenuEntry<_CannedReply>>[

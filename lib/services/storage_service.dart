@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:firebase_storage/firebase_storage.dart';
 
@@ -16,17 +16,24 @@ class StorageService {
 
   String? get lastUploadErrorDetail => _lastUploadErrorDetail;
 
-  Future<String?> uploadListingImage(File image, String listingId) async {
+  Future<String?> uploadListingImageBytes(
+    Uint8List image,
+    String listingId, {
+    String extension = 'jpg',
+  }) async {
     _lastUploadErrorDetail = null;
     try {
-      final String ext = image.path.split('.').last.toLowerCase();
-      final String safeExt = (ext.length <= 5 && ext.isNotEmpty) ? ext : 'jpg';
+      final String safeExt =
+          extension.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final String ext = safeExt.isNotEmpty && safeExt.length <= 5
+          ? safeExt
+          : 'jpg';
       final String fileName =
-          '${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+          '${DateTime.now().millisecondsSinceEpoch}.$ext';
       final path = 'listings/$listingId/$fileName';
       final ref = _storage.ref().child(path);
 
-      final String contentType = switch (safeExt) {
+      final String contentType = switch (ext) {
         'png' => 'image/png',
         'webp' => 'image/webp',
         'heic' => 'image/heic',
@@ -35,7 +42,7 @@ class StorageService {
       };
 
       await ref
-          .putFile(image, SettableMetadata(contentType: contentType))
+          .putData(image, SettableMetadata(contentType: contentType))
           .timeout(_uploadTimeout);
       return await ref.getDownloadURL().timeout(_downloadUrlTimeout);
     } catch (error) {
@@ -44,17 +51,24 @@ class StorageService {
     }
   }
 
-  Future<String?> uploadProfileImage(File image, String uid) async {
+  Future<String?> uploadProfileImageBytes(
+    Uint8List image,
+    String uid, {
+    String extension = 'jpg',
+  }) async {
     _lastUploadErrorDetail = null;
     try {
-      final String ext = image.path.split('.').last.toLowerCase();
-      final String safeExt = (ext.length <= 5 && ext.isNotEmpty) ? ext : 'jpg';
+      final String safeExt =
+          extension.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final String ext = safeExt.isNotEmpty && safeExt.length <= 5
+          ? safeExt
+          : 'jpg';
       final String fileName =
-          '${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+          '${DateTime.now().millisecondsSinceEpoch}.$ext';
       final path = 'profiles/$uid/$fileName';
       final ref = _storage.ref().child(path);
 
-      final String contentType = switch (safeExt) {
+      final String contentType = switch (ext) {
         'png' => 'image/png',
         'webp' => 'image/webp',
         'heic' => 'image/heic',
@@ -63,7 +77,7 @@ class StorageService {
       };
 
       await ref
-          .putFile(image, SettableMetadata(contentType: contentType))
+          .putData(image, SettableMetadata(contentType: contentType))
           .timeout(_uploadTimeout);
       return await ref.getDownloadURL().timeout(_downloadUrlTimeout);
     } catch (error) {

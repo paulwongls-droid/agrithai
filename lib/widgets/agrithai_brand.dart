@@ -2,6 +2,36 @@ import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
 
+/// Full-color logo on splash and login (farmer, buffalo, wordmark).
+const String kAgrithaiSplashLogoAsset = 'assets/images/at_logo_54.png';
+
+/// Preferred width for [AgrithaiSplashLogo] from available horizontal space.
+double agrithaiSplashLogoWidth(double availableWidth) {
+  return (availableWidth * 0.88).clamp(260.0, 420.0);
+}
+
+/// Splash / login hero logo — keep both screens on [kAgrithaiSplashLogoAsset].
+class AgrithaiSplashLogo extends StatelessWidget {
+  const AgrithaiSplashLogo({super.key, required this.width});
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.asset(
+      kAgrithaiSplashLogoAsset,
+      width: width,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+      errorBuilder: (_, _, _) => Icon(
+        Icons.eco_rounded,
+        size: width * 0.45,
+        color: AppColors.primaryGreen,
+      ),
+    );
+  }
+}
+
 /// Farmer + buffalo silhouette (transparent PNG), tinted with [color] for app bars / splash.
 class AgrithaiBuffaloMark extends StatelessWidget {
   const AgrithaiBuffaloMark({

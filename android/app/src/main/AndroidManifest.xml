@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="agrithai"
+        android:label="AgriThai"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -33,9 +33,11 @@
                     android:scheme="agrithai"
                     android:host="open-listing"/>
             </intent-filter>
-            <!-- HTTPS listing links after Firebase Hosting deploy (see public/listing.html). -->
-            <!-- Add android:autoVerify="true" once public/.well-known/assetlinks.json has your real SHA-256. -->
-            <intent-filter>
+            <!-- HTTPS listing links (Android App Links). Verified via
+                 https://agrithai-4a10a.web.app/.well-known/assetlinks.json.
+                 Tapping a /l/<id> link opens the app directly without the
+                 chooser dialog (when verification succeeds). -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
@@ -61,5 +63,29 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- Package visibility (API 30+): url_launcher needs these so canLaunchUrl /
+             launchUrl can resolve browsers, LINE, and WhatsApp. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="http"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="line"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="whatsapp"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="tel"/>
+        </intent>
+        <package android:name="jp.naver.line.android"/>
+        <package android:name="com.whatsapp"/>
     </queries>
 </manifest>

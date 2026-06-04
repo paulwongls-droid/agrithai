@@ -11,8 +11,11 @@ import '../models/transaction_model.dart';
 import '../services/listing_service.dart';
 import '../services/transaction_service.dart';
 import '../widgets/agrithai_brand.dart';
+import '../widgets/async_buyer_summary.dart';
 import '../widgets/async_listing_title.dart';
 import '../widgets/language_menu_button.dart';
+import '../widgets/listing_localized_text.dart';
+import 'conversations_inbox_screen.dart';
 import 'transaction_detail_screen.dart';
 
 class MyMarketScreen extends StatefulWidget {
@@ -159,7 +162,7 @@ class _MyMarketScreenState extends State<MyMarketScreen>
         return ListView.separated(
           padding: const EdgeInsets.all(12),
           itemCount: txs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
           itemBuilder: (context, i) {
             final TransactionModel tx = txs[i];
             final String status = tx.status;
@@ -279,7 +282,7 @@ class _MyMarketScreenState extends State<MyMarketScreen>
                 else
                   SliverList.separated(
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, i) {
                       final ListingModel l = filtered[i];
                       final bool negotiable = isNegotiablePriceUnit(l.priceUnit);
@@ -289,7 +292,13 @@ class _MyMarketScreenState extends State<MyMarketScreen>
                       final OfferModel? latest =
                           list.isNotEmpty ? list.first : null;
 
-                      final String badge = !negotiable
+                      // Fixed-price listings use the same `offers` docs for "buy at
+                      // listed price" requests, but [isNegotiablePriceUnit] is false.
+                      // Listing detail always shows buyer offers to the seller; mirror
+                      // that here whenever there are offers, or when negotiable (empty
+                      // state: "No offers yet").
+                      final bool showOfferChip = negotiable || list.isNotEmpty;
+                      final String badge = !showOfferChip
                           ? ''
                           : pending > 0
                               ? AppText.t(
@@ -328,10 +337,9 @@ class _MyMarketScreenState extends State<MyMarketScreen>
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(
-                                    l.title,
+                                  ListingLocalizedTitleText(
+                                    listing: l,
                                     maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 15,
@@ -348,7 +356,7 @@ class _MyMarketScreenState extends State<MyMarketScreen>
                                         materialTapTargetSize:
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
-                                      if (negotiable)
+                                      if (showOfferChip)
                                         Chip(
                                           label: Text(badge),
                                           backgroundColor: pending > 0
@@ -447,7 +455,7 @@ class _MyMarketScreenState extends State<MyMarketScreen>
         return ListView.separated(
           padding: const EdgeInsets.all(12),
           itemCount: txs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
           itemBuilder: (context, i) {
             final TransactionModel tx = txs[i];
             final String status = tx.status;
@@ -534,7 +542,9 @@ class _MyMarketScreenState extends State<MyMarketScreen>
         }
 
         String statusLabel(OfferModel o) {
-          if (o.displayAsExpired) return AppText.t(context, 'หมดอายุ', 'Expired');
+          if (o.displayAsExpired) {
+            return AppText.t(context, 'หมดอายุ', 'Expired');
+          }
           switch (o.status) {
             case 'pending':
               return AppText.t(context, 'รอตอบรับ', 'Pending');
@@ -578,19 +588,14 @@ class _MyMarketScreenState extends State<MyMarketScreen>
                       style: TextStyle(
                         fontSize: 13,
                         color: Colors.grey.shade800,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      AppText.t(
-                        context,
-                        'รหัสประกาศ · ${o.listingId}',
-                        'Listing ID · ${o.listingId}',
-                      ),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey.shade600,
-                      ),
+                    const SizedBox(height: 6),
+                    AsyncBuyerSummary(
+                      buyerId: o.sellerId,
+                      roleLabelThai: 'ผู้ขาย',
+                      roleLabelEnglish: 'Seller',
                     ),
                   ],
                 ),
@@ -617,8 +622,20 @@ class _MyMarketScreenState extends State<MyMarketScreen>
         backgroundColor: AppColors.primaryGreen,
         foregroundColor: AppColors.white,
         title: BrandedAppBarTitle(AppText.t(context, 'ตลาดของฉัน', 'My Market')),
-        actions: const <Widget>[
-          Padding(
+        actions: <Widget>[
+          if (user != null)
+            IconButton(
+              tooltip: AppText.t(context, 'แชท', 'Chats'),
+              icon: const Icon(Icons.chat_bubble_outline),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ConversationsInboxScreen(),
+                  ),
+                );
+              },
+            ),
+          const Padding(
             padding: EdgeInsets.symmetric(vertical: 8, horizontal: 8),
             child: LanguageMenuButton(iconColor: AppColors.white),
           ),
@@ -634,15 +651,18 @@ class _MyMarketScreenState extends State<MyMarketScreen>
           ],
         ),
       ),
-      body: user == null
-          ? Center(child: Text(AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.')))
-          : TabBarView(
-              controller: _tabController,
-              children: <Widget>[
-                _sellingTab(user.uid),
-                _buyingTab(user.uid),
-              ],
-            ),
+      body: SafeArea(
+        top: false,
+        child: user == null
+            ? Center(child: Text(AppText.t(context, 'กรุณาเข้าสู่ระบบ', 'Please sign in.')))
+            : TabBarView(
+                controller: _tabController,
+                children: <Widget>[
+                  _sellingTab(user.uid),
+                  _buyingTab(user.uid),
+                ],
+              ),
+      ),
     );
   }
 }

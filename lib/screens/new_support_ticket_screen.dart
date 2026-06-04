@@ -10,11 +10,7 @@ import '../widgets/app_form_widgets.dart';
 import '../widgets/language_menu_button.dart';
 
 class NewSupportTicketScreen extends StatefulWidget {
-  const NewSupportTicketScreen({
-    super.key,
-    this.listingId,
-    this.listingTitle,
-  });
+  const NewSupportTicketScreen({super.key, this.listingId, this.listingTitle});
 
   final String? listingId;
   final String? listingTitle;
@@ -133,104 +129,115 @@ class _NewSupportTicketScreenState extends State<NewSupportTicketScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: <Widget>[
-          Text(
-            AppText.t(
-              context,
-              'เรามักตอบกลับภายใน 2–3 วันทำการ (ไม่ใช่แชทสด)',
-              'We usually reply within 2–3 business days (not live chat).',
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            Text(
+              AppText.t(
+                context,
+                'เรามักตอบกลับภายใน 2–3 วันทำการ (ไม่ใช่แชทสด)',
+                'We usually reply within 2–3 business days (not live chat).',
+              ),
+              style: TextStyle(color: Colors.grey.shade700, height: 1.35),
             ),
-            style: TextStyle(color: Colors.grey.shade700, height: 1.35),
-          ),
-          if (widget.listingId != null && widget.listingId!.isNotEmpty) ...<Widget>[
+            if (widget.listingId != null &&
+                widget.listingId!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryTint06,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      AppText.t(
+                        context,
+                        'ประกาศที่เกี่ยวข้อง',
+                        'Related listing',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.listingTitle?.trim().isNotEmpty == true
+                          ? widget.listingTitle!.trim()
+                          : widget.listingId!,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    Text(
+                      'ID: ${widget.listingId}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            InputDecorator(
+              decoration: InputDecoration(
+                labelText: AppText.t(context, 'หมวดหมู่', 'Category'),
+                border: AppFormWidgets.defaultInputBorder,
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _category,
+                  isExpanded: true,
+                  items: <DropdownMenuItem<String>>[
+                    for (final String k in supportTicketCategoryKeys)
+                      DropdownMenuItem<String>(
+                        value: k,
+                        child: Text(supportTicketCategoryLabel(context, k)),
+                      ),
+                  ],
+                  onChanged: (String? v) {
+                    if (v != null) setState(() => _category = v);
+                  },
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.primaryTint06,
-                borderRadius: BorderRadius.circular(10),
+            AppTextField(
+              controller: _subjectController,
+              labelText: AppText.t(context, 'หัวข้อ', 'Subject'),
+              maxLength: 120,
+            ),
+            const SizedBox(height: 8),
+            AppTextField(
+              controller: _messageController,
+              labelText: AppText.t(context, 'รายละเอียด', 'Message'),
+              maxLines: 6,
+              maxLength: 1000,
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _submitting ? null : _submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primaryGreen,
+                foregroundColor: AppColors.white,
+                minimumSize: const Size.fromHeight(48),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    AppText.t(context, 'ประกาศที่เกี่ยวข้อง', 'Related listing'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.listingTitle?.trim().isNotEmpty == true
-                        ? widget.listingTitle!.trim()
-                        : widget.listingId!,
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  Text(
-                    'ID: ${widget.listingId}',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                  ),
-                ],
-              ),
+              child: _submitting
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.white,
+                      ),
+                    )
+                  : Text(AppText.t(context, 'ส่งคำขอ', 'Submit')),
             ),
           ],
-          const SizedBox(height: 16),
-          InputDecorator(
-            decoration: InputDecoration(
-              labelText: AppText.t(context, 'หมวดหมู่', 'Category'),
-              border: AppFormWidgets.defaultInputBorder,
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _category,
-                isExpanded: true,
-                items: <DropdownMenuItem<String>>[
-                  for (final String k in supportTicketCategoryKeys)
-                    DropdownMenuItem<String>(
-                      value: k,
-                      child: Text(supportTicketCategoryLabel(context, k)),
-                    ),
-                ],
-                onChanged: (String? v) {
-                  if (v != null) setState(() => _category = v);
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          AppTextField(
-            controller: _subjectController,
-            labelText: AppText.t(context, 'หัวข้อ', 'Subject'),
-            maxLength: 120,
-          ),
-          const SizedBox(height: 8),
-          AppTextField(
-            controller: _messageController,
-            labelText: AppText.t(context, 'รายละเอียด', 'Message'),
-            maxLines: 6,
-            maxLength: 1000,
-          ),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: _submitting ? null : _submit,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primaryGreen,
-              foregroundColor: AppColors.white,
-              minimumSize: const Size.fromHeight(48),
-            ),
-            child: _submitting
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.white,
-                    ),
-                  )
-                : Text(AppText.t(context, 'ส่งคำขอ', 'Submit')),
-          ),
-        ],
+        ),
       ),
     );
   }

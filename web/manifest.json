@@ -1,11 +1,11 @@
 {
-    "name": "agrithai",
-    "short_name": "agrithai",
+    "name": "AgriThai",
+    "short_name": "AgriThai",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#2E7D32",
+    "background_color": "#F8F6F1",
     "theme_color": "#2E7D32",
-    "description": "A new Flutter project.",
+    "description": "Thai agricultural marketplace — buy, sell and rent farm goods.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

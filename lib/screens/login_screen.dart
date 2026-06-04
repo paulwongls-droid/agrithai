@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,6 +7,7 @@ import '../constants/app_colors.dart';
 import '../l10n/app_text.dart';
 import '../services/auth_service.dart';
 import '../services/pending_deep_link.dart';
+import '../widgets/agrithai_brand.dart';
 import '../widgets/app_form_widgets.dart';
 import '../widgets/language_menu_button.dart';
 import '../utils/thai_phone.dart';
@@ -25,6 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _otpController = TextEditingController();
 
   String? _verificationId;
+  ConfirmationResult? _webConfirmation;
   String _selectedCountryCode = '+66';
   bool _otpSent = false;
   bool _isSendingOtp = false;
@@ -89,15 +92,18 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _isSendingOtp = true;
       _verificationId = null;
+      _webConfirmation = null;
       _otpSent = false;
       _otpController.clear();
     });
 
     var firebaseReportedFailure = false;
-    final String? verificationId = await _authService.sendOtp(
+    final PhoneSignInSession? session = await _authService.sendOtp(
       phoneNumber: formatted,
       onCodeSent: (String id, int? _) {
-        _verificationId = id;
+        if (!kIsWeb) {
+          _verificationId = id;
+        }
       },
       onVerificationFailed: (FirebaseAuthException error) {
         firebaseReportedFailure = true;
@@ -116,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    if (verificationId == null) {
+    if (session == null) {
       if (!firebaseReportedFailure) {
         _showSnack(
           AppText.t(
@@ -127,6 +133,12 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
       return;
+    }
+
+    if (session.isWebFlow) {
+      _webConfirmation = session.confirmationResult;
+    } else {
+      _verificationId = session.verificationId;
     }
 
     setState(() => _otpSent = true);
@@ -141,8 +153,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _loginWithOtp() async {
     final String? verificationId = _verificationId;
+    final ConfirmationResult? webConfirmation = _webConfirmation;
     final String code = _otpController.text.trim();
-    if (verificationId == null) {
+    if (verificationId == null && webConfirmation == null) {
       _showSnack(
         AppText.t(context, 'กรุณาขอรหัส OTP ก่อน', 'Please request OTP first.'),
       );
@@ -162,8 +175,9 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isVerifyingOtp = true);
     try {
       final cred = await _authService.verifyOtp(
-        verificationId: verificationId,
+        verificationId: verificationId ?? 'web',
         smsCode: code,
+        confirmationResult: webConfirmation,
       );
       if (cred == null) {
         if (!mounted) return;
@@ -242,39 +256,11 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 10),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final double available = constraints.maxWidth;
-                  // Wider mark + ~5% inset each side inside scroll padding for comfortable margins.
-                  final double logoWidth = (available * 0.90).clamp(232.0, 380.0);
-                  return Center(
-                    child: Image.asset(
-                      'assets/images/agrithai_logo.png',
-                      width: logoWidth,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.high,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.eco_rounded,
-                        size: logoWidth * 0.45,
-                        color: AppColors.primaryGreen,
-                      ),
-                    ),
+                  final double logoWidth = agrithaiSplashLogoWidth(
+                    constraints.maxWidth,
                   );
+                  return Center(child: AgrithaiSplashLogo(width: logoWidth));
                 },
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'AgriThai',
-                textAlign: TextAlign.center,
-                style:
-                    theme.textTheme.headlineSmall?.copyWith(
-                      color: AppColors.primaryGreen,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.5,
-                    ) ??
-                    const TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primaryGreen,
-                    ),
               ),
               const SizedBox(height: 16),
               Text(

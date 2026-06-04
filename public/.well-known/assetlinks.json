@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.agri.thai.agrithai",
+      "sha256_cert_fingerprints": [
+        "79:8B:EB:85:3C:4F:43:9F:F2:1E:62:F7:A6:B3:E0:35:8B:1B:C7:06:92:23:B6:DD:68:B8:93:29:F6:66:A3:01"
+      ]
+    }
+  }
+]

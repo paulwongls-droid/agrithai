@@ -10,8 +10,18 @@ class ListingModel {
   final String sellerLine;
   final String category;
   final String subCategory;
+  /// `'th'` or `'en'` — seller UI language when posting (legacy / auxiliary).
+  final String contentLocale;
+  /// Detected language of [title] (`''` until Cloud translation sync runs).
+  final String titleSourceLocale;
+  /// Detected language of [description] (`''` until sync).
+  final String descriptionSourceLocale;
   final String title;
   final String description;
+  /// Machine translation of [title] into the language opposite [titleSourceLocale].
+  final String titleTranslated;
+  /// Machine translation of [description] opposite [descriptionSourceLocale].
+  final String descriptionTranslated;
   final double price;
   final String priceUnit;
   final double quantity;
@@ -39,8 +49,13 @@ class ListingModel {
     required this.sellerLine,
     required this.category,
     required this.subCategory,
+    this.contentLocale = '',
+    this.titleSourceLocale = '',
+    this.descriptionSourceLocale = '',
     required this.title,
     required this.description,
+    this.titleTranslated = '',
+    this.descriptionTranslated = '',
     required this.price,
     required this.priceUnit,
     required this.quantity,
@@ -70,8 +85,15 @@ class ListingModel {
       sellerLine: (map['sellerLine'] as String?) ?? '',
       category: (map['category'] as String?) ?? '',
       subCategory: (map['subCategory'] as String?) ?? '',
+      contentLocale: ((map['contentLocale'] as String?) ?? '').trim(),
+      titleSourceLocale:
+          ((map['titleSourceLocale'] as String?) ?? '').trim(),
+      descriptionSourceLocale:
+          ((map['descriptionSourceLocale'] as String?) ?? '').trim(),
       title: (map['title'] as String?) ?? '',
       description: (map['description'] as String?) ?? '',
+      titleTranslated: (map['titleTranslated'] as String?) ?? '',
+      descriptionTranslated: (map['descriptionTranslated'] as String?) ?? '',
       price: (map['price'] as num?)?.toDouble() ?? 0.0,
       priceUnit: (map['priceUnit'] as String?) ?? '',
       quantity: (map['quantity'] as num?)?.toDouble() ?? 0.0,
@@ -110,8 +132,13 @@ class ListingModel {
       'sellerLine': sellerLine,
       'category': category,
       'subCategory': subCategory,
+      'contentLocale': contentLocale,
+      'titleSourceLocale': titleSourceLocale,
+      'descriptionSourceLocale': descriptionSourceLocale,
       'title': title,
       'description': description,
+      'titleTranslated': titleTranslated,
+      'descriptionTranslated': descriptionTranslated,
       'price': price,
       'priceUnit': priceUnit,
       'quantity': quantity,
@@ -130,6 +157,24 @@ class ListingModel {
     };
   }
 
+  /// Seller [DocumentReference.update] payload. Omits machine-translation
+  /// fields unless [clearMachineTranslations] so client saves (which often use
+  /// stale in-memory models) do not wipe values written by
+  /// [syncListingTranslations].
+  Map<String, dynamic> toMapForSellerUpdate({
+    required bool clearMachineTranslations,
+  }) {
+    final Map<String, dynamic> m =
+        Map<String, dynamic>.from(toMap());
+    if (!clearMachineTranslations) {
+      m.remove('titleTranslated');
+      m.remove('descriptionTranslated');
+      m.remove('titleSourceLocale');
+      m.remove('descriptionSourceLocale');
+    }
+    return m;
+  }
+
   ListingModel copyWith({
     String? listingId,
     String? sellerId,
@@ -138,8 +183,13 @@ class ListingModel {
     String? sellerLine,
     String? category,
     String? subCategory,
+    String? contentLocale,
+    String? titleSourceLocale,
+    String? descriptionSourceLocale,
     String? title,
     String? description,
+    String? titleTranslated,
+    String? descriptionTranslated,
     double? price,
     String? priceUnit,
     double? quantity,
@@ -164,8 +214,15 @@ class ListingModel {
       sellerLine: sellerLine ?? this.sellerLine,
       category: category ?? this.category,
       subCategory: subCategory ?? this.subCategory,
+      contentLocale: contentLocale ?? this.contentLocale,
+      titleSourceLocale: titleSourceLocale ?? this.titleSourceLocale,
+      descriptionSourceLocale:
+          descriptionSourceLocale ?? this.descriptionSourceLocale,
       title: title ?? this.title,
       description: description ?? this.description,
+      titleTranslated: titleTranslated ?? this.titleTranslated,
+      descriptionTranslated:
+          descriptionTranslated ?? this.descriptionTranslated,
       price: price ?? this.price,
       priceUnit: priceUnit ?? this.priceUnit,
       quantity: quantity ?? this.quantity,

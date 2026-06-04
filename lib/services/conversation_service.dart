@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/conversation_model.dart';
@@ -117,6 +119,86 @@ class ConversationService {
     });
     await batch.commit();
   }
+
+  /// Live list of conversations where [userId] is buyer or seller, newest first.
+  Stream<List<ConversationModel>> watchMyConversations({
+    required String userId,
+    int limitPerRole = 100,
+  }) {
+    final String u = userId.trim();
+    if (u.isEmpty) {
+      return Stream<List<ConversationModel>>.value(
+        const <ConversationModel>[],
+      );
+    }
+
+    final Stream<QuerySnapshot<Map<String, dynamic>>> buyerSnapshots =
+        _conversations
+            .where('buyerId', isEqualTo: u)
+            .orderBy('updatedAt', descending: true)
+            .limit(limitPerRole)
+            .snapshots();
+
+    final Stream<QuerySnapshot<Map<String, dynamic>>> sellerSnapshots =
+        _conversations
+            .where('sellerId', isEqualTo: u)
+            .orderBy('updatedAt', descending: true)
+            .limit(limitPerRole)
+            .snapshots();
+
+    return Stream<List<ConversationModel>>.multi((controller) {
+      QuerySnapshot<Map<String, dynamic>>? buyerSnap;
+      QuerySnapshot<Map<String, dynamic>>? sellerSnap;
+
+      void emitMerged() {
+        if (buyerSnap == null || sellerSnap == null) return;
+        final Map<String, ConversationModel> byId =
+            <String, ConversationModel>{};
+        for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
+            in buyerSnap!.docs) {
+          byId[doc.id] = ConversationModel.fromDocument(doc);
+        }
+        for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
+            in sellerSnap!.docs) {
+          byId[doc.id] = ConversationModel.fromDocument(doc);
+        }
+        final List<ConversationModel> merged = byId.values.toList();
+        merged.sort(_compareConversationsNewestFirst);
+        controller.add(merged);
+      }
+
+      late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>> subB;
+      late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>> subS;
+      subB = buyerSnapshots.listen(
+        (QuerySnapshot<Map<String, dynamic>> s) {
+          buyerSnap = s;
+          emitMerged();
+        },
+        onError: controller.addError,
+      );
+      subS = sellerSnapshots.listen(
+        (QuerySnapshot<Map<String, dynamic>> s) {
+          sellerSnap = s;
+          emitMerged();
+        },
+        onError: controller.addError,
+      );
+
+      controller.onCancel = () async {
+        await subB.cancel();
+        await subS.cancel();
+      };
+    });
+  }
+}
+
+int _compareConversationsNewestFirst(ConversationModel a, ConversationModel b) {
+  final DateTime? ta = a.lastMessageAt ?? a.updatedAt ?? a.createdAt;
+  final DateTime? tb = b.lastMessageAt ?? b.updatedAt ?? b.createdAt;
+  if (ta == null && tb == null) return 0;
+  if (ta == null) return 1;
+  if (tb == null) return -1;
+  return tb.compareTo(ta);
 }
 
 String _preview(String message) {

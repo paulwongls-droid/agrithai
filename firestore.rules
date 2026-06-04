@@ -359,9 +359,10 @@ service cloud.firestore {
       allow create: if request.auth != null
         && request.resource.data.sellerId is string
         && request.resource.data.sellerId.trim() == request.auth.uid;
-      allow update, delete: if request.auth != null
-        && resource.data.sellerId is string
-        && resource.data.sellerId.trim() == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (request.auth != null
+            && resource.data.sellerId is string
+            && resource.data.sellerId.trim() == request.auth.uid);
 
       match /offers/{offerId} {
         allow list: if signedIn()
